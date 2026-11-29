@@ -74,6 +74,16 @@ beforeEach(()=>{
 });
 afterEach(()=>vi.unstubAllGlobals());
 
+it('serves bundled character portraits from the catalog', async () => {
+  const response = await request('/api/characters');
+  expect(response.status).toBe(200);
+  expect(response.body.characters).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'homura', portrait_url: '/icons/homura-akaoni.png' }),
+    expect.objectContaining({ id: 'butler', portrait_url: '/icons/shion-butler-1.png' }),
+    expect.objectContaining({ id: 'librarian_sfw', portrait_url: null }),
+  ]));
+});
+
 it.each([
   ['/api/mobile/status',{device_mode:true,authenticated:true}],
   ['/api/health',{status:'ok',runtime:'browser'}],
