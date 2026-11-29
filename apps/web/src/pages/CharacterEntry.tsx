@@ -23,7 +23,15 @@ import { fetchBrowseCatalog, isCloudGuest, PENDING_START } from '../lib/cloudGue
 import CloudLogin from '../components/CloudLogin';
 import { useLanguage } from '../lib/appContext';
 
-type Character = CharacterInfo & { nsfw?: boolean; species?: string; age?: string; personality?: string; speaking_style?: string; portrait_urls?: string[] };
+type Character = CharacterInfo & {
+  nsfw?: boolean;
+  species?: string;
+  age?: string;
+  personality?: string;
+  speaking_style?: string;
+  portrait_urls?: string[];
+  supporting_characters?: { display_name: string; portrait_url: string }[];
+};
 
 // Survives the OAuth round trip so the same chat starts after login (docs/MOBILE_UX_SPEC.md §2).
 const PENDING = PENDING_START;
@@ -198,6 +206,7 @@ export default function CharacterEntry() {
   const mySessions = sessions.filter((s) => s.count > 0 && s.character_id === character.id);
   const isSaved = saved.includes(character.id);
   const replies = character.opening_replies ?? [];
+  const cast = character.supporting_characters ?? [];
   const facts = [
     [en ? 'Species' : '種族', character.species],
     [en ? 'Age' : '年齢', character.age],
@@ -317,9 +326,18 @@ export default function CharacterEntry() {
           </>}
           {detailsTab === 'profile' && <>
             {facts.length > 0 && <dl className="k-plot-facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+            {cast.length > 0 && <section className="k-plot-section k-plot-cast">
+              <h3 className="k-plot-section__title">{en ? 'Supporting characters' : '登場人物'}</h3>
+              <div className="k-plot-recs">
+                {cast.map((member) => <figure className="k-plot-rec" key={member.portrait_url}>
+                  <div className="k-plot-rec__art"><RuntimeImage src={member.portrait_url} alt="" loading="lazy" /></div>
+                  <figcaption className="k-plot-rec__name">{member.display_name}</figcaption>
+                </figure>)}
+              </div>
+            </section>}
             {personality && <><h3 className="k-plot-section__title">{en ? 'Personality' : '性格'}</h3><p className="k-plot-text">{personality}</p></>}
             {speaking && <><h3 className="k-plot-section__title">{en ? 'Speaking style' : '話し方'}</h3><p className="k-plot-text">{speaking}</p></>}
-            {!facts.length && !personality && !speaking && <p className="k-plot-text">{en ? 'No profile yet.' : 'プロフィールはまだありません。'}</p>}
+            {!facts.length && !cast.length && !personality && !speaking && <p className="k-plot-text">{en ? 'No profile yet.' : 'プロフィールはまだありません。'}</p>}
           </>}
           {detailsTab === 'worlds' && (worlds.length ? <div className="k-world-list">{worlds.map((w) => <Link key={w.id} to={`/discover?world=${encodeURIComponent(w.id)}`} className="k-world-row" onClick={() => setDetailsOpen(false)}><span className="k-world-row__text"><span className="k-world-row__name">{w.display_name}</span><span className="k-world-row__desc">{w.description}</span></span></Link>)}</div>
             : <p className="k-plot-text">{en ? 'No worlds yet.' : 'ワールドはまだありません。'}</p>)}

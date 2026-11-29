@@ -82,10 +82,10 @@ async def test_public_routes_render_metadata_and_text_for_crawlers(hosted):
                                      '<meta property="og:title" content="Kyalulu"></head><body><div id="root"></div></body></html>', encoding='utf-8')
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='https://app.test') as client:
         page = await client.get('/characters/butler', headers={'Accept': 'text/html'})
-        assert page.status_code == 200 and page.text.count('<title>') == 1 and '<title>シオン執事 | Kyalulu</title>' in page.text
+        assert page.status_code == 200 and page.text.count('<title>') == 1 and '<title>シオン | Kyalulu</title>' in page.text
         assert '<link rel="canonical" href="https://app.test/characters/butler">' in page.text
         assert 'content="https://app.test/icons/shion-butler-1.png"' in page.text and 'content="generic"' not in page.text
-        assert '<div id="root"><main><article><h1>シオン執事</h1>' in page.text
+        assert '<div id="root"><main><article><h1>シオン</h1>' in page.text
         listing = await client.get('/discover', headers={'Accept': 'text/html'})
         assert 'href="/characters/butler"' in listing.text and 'href="/characters/mocha_sfw"' in listing.text
         assert 'href="/characters/mocha"' not in listing.text  # NSFW characters stay out of public pages

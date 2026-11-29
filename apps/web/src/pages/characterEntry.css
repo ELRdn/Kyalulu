@@ -117,6 +117,10 @@
 .k-plot-rec { flex: 0 0 110px; display: grid; gap: 4px; color: var(--text-primary); text-decoration: none; font-size: 13px; font-weight: 700; }
 .k-plot-rec__art { aspect-ratio: 110 / 138; border-radius: 12px; overflow: hidden; display: grid; place-items: center; background: var(--bg-surface-soft); }
 .k-plot-rec__art img { width: 100%; height: 100%; object-fit: cover; }
+.k-plot-cast .k-plot-recs { flex-wrap: wrap; }
+.k-plot-cast .k-plot-rec { flex-basis: 152px; margin: 0; }
+.k-plot-cast .k-plot-rec__art { aspect-ratio: 4 / 3; }
+.k-plot-cast .k-plot-rec__art img { object-position: center top; }
 
 .k-back-link { width: fit-content; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; color: var(--text-muted); text-decoration: none; padding: 4px 10px 4px 6px; border-radius: var(--radius-pill); margin-bottom: -16px; }
 .k-back-link:hover { color: var(--accent-primary); background: var(--bg-surface-soft); }

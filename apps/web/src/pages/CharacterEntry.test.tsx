@@ -75,6 +75,22 @@ it('translates controls and display helpers without changing the selected origin
   expect(fixture.navigate).toHaveBeenCalledWith('/chats/created-chat', { state: undefined });
 });
 
+it('shows an optional supporting portrait separately from the main character art', () => {
+  fixture.language = 'ja';
+  expect(renderToStaticMarkup(view())).not.toContain('登場人物');
+  Object.assign(fixture.characters[0], {
+    portrait_url: '/icons/hero.png',
+    supporting_characters: [{ display_name: 'Guest', portrait_url: '/icons/guest.png' }],
+  });
+  const tree = view();
+  const main = find(tree, node => node.props.className === 'k-plot-hero');
+  const cast = find(tree, node => node.props.className === 'k-plot-section k-plot-cast');
+  expect(renderToStaticMarkup(main)).toContain('/icons/hero.png');
+  expect(renderToStaticMarkup(main)).not.toContain('/icons/guest.png');
+  expect(renderToStaticMarkup(cast)).toContain('/icons/guest.png');
+  expect(renderToStaticMarkup(cast)).toContain('Guest');
+});
+
 it('sends a picked first reply after starting, and keeps a guest pick for after login', async () => {
   fixture.characters[0].opening_replies = ['Good evening'];
   const stored = new Map<string, string>();
