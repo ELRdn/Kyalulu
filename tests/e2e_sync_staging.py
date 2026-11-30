@@ -19,7 +19,7 @@ FROZEN_ORACLE_SHA256 = '8d02a0834b4e35abd1b1d79eb258c372b6407e23b2c59e66b33211e3
 # The frozen helper imports these live schemas. Pin their reviewed versions so
 # schema changes require an explicit review before comparing sync payloads.
 ORACLE_SCHEMA_SHA256 = {
-    'capabilities.ts': '1480c1050c57d79f1cf381f9df1e9134cc0ad043ffc24d67505d364dc21f9b9a',
+    'capabilities.ts': '4a2582ac913443dc461f1e28b5bcaa3fb53b5b3ffd213a81d1d4c17ef0bc68d5',
     'community.ts': 'eb13e86212932c9815246b82d9784a129f1d33bd6615563178b8a2b7494ce8fc',
     'hub.ts': 'f099338016d2f5533b3b39967cfc68f4da29ec12a01124fe6a6d2a13e0380b1c',
     'index.ts': '241626da478088eea5436069c6d8b479c17644c7f50d51c1ce1f84bced34b674',

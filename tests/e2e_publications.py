@@ -6,7 +6,7 @@ import sys
 import time
 from http.cookies import SimpleCookie
 from tempfile import TemporaryDirectory
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 import httpx
 from playwright.async_api import async_playwright, expect
@@ -218,16 +218,22 @@ async def main():
                     await identity('', 'en'); await go('/')
                     recommendations = page.locator('section[aria-labelledby="home-recommendations"]')
                     await recommendations.locator('.k-char-card').first.wait_for()
-                    candidate = recommendations.locator('.k-grid > div').last
-                    favorite_href = await candidate.locator('.k-char-card').get_attribute('href')
+                    # Home has no per-card favorite or dismiss controls; guests save from the
+                    # character page (toggleSaved). Rebuild the ranked order around today's pick.
+                    home_leads = '''(href)=>{const home=document.querySelector('.k-page--home');if(!home)return false;
+                        const grid=[...home.querySelectorAll('section[aria-labelledby="home-recommendations"] .k-char-card')].map(a=>a.getAttribute('href'));
+                        const hero=home.querySelector('.k-home-hero__cta')?.getAttribute('href');
+                        if(hero)grid.splice(Math.floor(Date.now()/864e5)%(grid.length+1),0,hero);return grid[0]===href;}'''
+                    favorite_href = await recommendations.locator('.k-char-card').last.get_attribute('href')
+                    favorite_id = unquote(favorite_href.rsplit('/', 1)[1])
+                    assert not await page.evaluate('(href)=>(' + home_leads + ')(href)', favorite_href)
                     previous_writes = len(writes)
-                    await candidate.get_by_role('button', name='Favorite', exact=True).click()
-                    await expect(recommendations.locator('.k-char-card').first).to_have_attribute('href', favorite_href)
-                    await expect(recommendations.get_by_role('button', name='Favorite', exact=True).first).to_have_attribute('aria-pressed', 'true')
-                    await recommendations.get_by_role('button', name='Not interested', exact=True).first.click()
-                    await expect(recommendations.locator(f'.k-char-card[href="{favorite_href}"]')).to_have_count(0)
+                    await page.evaluate('(id)=>window.__PUBLICATIONS_FIXTURE__.toggleSaved(id)', favorite_id)
+                    await page.wait_for_function(home_leads, arg=favorite_href)
+                    await page.evaluate('(id)=>window.__PUBLICATIONS_FIXTURE__.preference({dismissed:[id]})', favorite_id)
+                    await expect(page.locator(f'.k-page--home [href="{favorite_href}"]')).to_have_count(0)
                     await page.evaluate('()=>window.__PUBLICATIONS_FIXTURE__.preference({dismissed:[]})')
-                    await expect(recommendations.locator('.k-char-card').first).to_have_attribute('href', favorite_href)
+                    await page.wait_for_function(home_leads, arg=favorite_href)
                     for width, theme in ((393, 'light'), (1280, 'dark')):
                         await page.set_viewport_size({'width': width, 'height': 852})
                         await page.evaluate('(theme)=>document.documentElement.dataset.theme=theme', theme)
@@ -236,8 +242,7 @@ async def main():
                     await page.reload()
                     await page.wait_for_function('window.__PUBLICATIONS_FIXTURE__ !== undefined')
                     await page.evaluate('()=>window.__PUBLICATIONS_FIXTURE__.mount(document.getElementById("root"),go=>window.__go=go,"/")')
-                    await expect(recommendations.locator('.k-char-card').first).to_have_attribute('href', favorite_href)
-                    await expect(recommendations.get_by_role('button', name='Favorite', exact=True).first).to_have_attribute('aria-pressed', 'true')
+                    await page.wait_for_function(home_leads, arg=favorite_href)
                     assert len(writes) == previous_writes and not guest_private_reads
                     with service.store.transaction() as db:
                         assert db.execute('SELECT COUNT(*) FROM accounts').fetchone()[0] == account_count

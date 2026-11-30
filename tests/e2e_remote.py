@@ -357,7 +357,7 @@ async def run():
                     report['checks'].append('JA/EN pairing preserves name, one pending approval, confirmation code and persisted device-key fingerprint')
                     await language_in_place(page, 'en')
                     await expect(page.locator('.k-remote-banner')).to_contain_text('Encrypted connection')
-                    await page.goto(web_origin + '/profile/advanced')  # Connection settings live in My page › Settings › Advanced.
+                    await page.goto(web_origin + '/profile/devices')  # With the PC target, registered PCs live in My page › Advanced › Device sync.
                     destinations=page.get_by_role('region',name='Remote destinations',exact=True)
                     # A named section uses the region role and must appear only once.
                     await expect(destinations).to_have_count(1)
@@ -394,9 +394,11 @@ async def run():
                     report["checks"].append(
                         "Runtime and Host administration denied over encrypted channel"
                     )
-                    await page.get_by_role(
-                        "button", name="新しいチャット", exact=True
-                    ).click()
+                    # The chat list has no blank "New chat" button since the Penpot rebuild;
+                    # open a fresh session the way the in-chat button does.
+                    # The first-chat coach overlay would cover the chat controls; mark it seen.
+                    await page.evaluate("localStorage.setItem('kyalulu-first-chat-tutorial-v1','skipped')")
+                    await page.goto(web_origin + "/chats/chat_" + str(uuid.uuid4()))
                     await page.wait_for_url("**/chats/*")
                     diagnostic = await api(
                         "/api/chat/settings?session_id=" + page.url.rsplit("/", 1)[1]
@@ -412,7 +414,7 @@ async def run():
                         .get_by_label("会話モデル", exact=True)
                         .select_option("mock-echo")
                     )
-                    await page.get_by_role("button", name="閉じる", exact=True).click()
+                    await page.get_by_role("dialog").get_by_role("button", name="戻る", exact=True).click()
                     composer = page.locator(".k-composer__input")
                     await expect(composer).to_be_enabled()
                     await composer.fill("暗号化通信の下書き")
@@ -778,7 +780,8 @@ async def run():
                             fail_access_read = controlled_failure
                             start = len(recovery_trace)
                             await page.reload()
-                            profile = page.get_by_role('textbox', name='表示名', exact=True)
+                            # Only the authenticated My page shows the profile edit link.
+                            profile = page.get_by_role('link', name='プロフィールを編集', exact=True)
                             reconnect = page.get_by_role('button', name='もう一度接続する', exact=True)
                             # RuntimeGate also renders RemoteConnections; only an authenticated Profile proves readiness.
                             await expect(profile.or_(reconnect)).to_be_enabled(timeout=30000)

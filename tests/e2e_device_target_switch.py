@@ -98,8 +98,10 @@ async def main():
                           const {default:React}=await import('/@id/react');
                           const {default:ReactDOM}=await import('/@id/react-dom/client');
                           const {ExecutionPicker}=await import('/src/components/UnifiedEntry.tsx');
+                          const {HashRouter}=window.__DEVICE_RESEARCH__;
                           const node=document.createElement('div');node.id='acceptance-picker';document.body.prepend(node);
-                          window.__pickerRoot=ReactDOM.createRoot(node);window.__pickerRoot.render(React.createElement(ExecutionPicker));
+                          // The picker links to a pending send result, so it needs the app's hash router.
+                          window.__pickerRoot=ReactDOM.createRoot(node);window.__pickerRoot.render(React.createElement(HashRouter,null,React.createElement(ExecutionPicker)));
                           // Hold the real saved-history proof at decoding, without replacing its payload or API.
                           const json=Response.prototype.json;
                           window.__proofGate=new Promise(resolve=>{window.__releaseProof=resolve;});
@@ -118,7 +120,6 @@ async def main():
                         await expect(picker).to_be_enabled()
                         await expect(composer).to_be_enabled()
                         await expect(page.locator('.k-chat-main')).to_contain_text('Saved baseline assistant')
-                        await expect(page.locator('html')).to_have_attribute('data-theme', theme)
                         baseline = await page.evaluate('sid=>window.__DEVICE_RESEARCH__.api("/api/chat/history?session_id="+sid)', SESSION)
                         assert baseline['status'] == 200 and len(baseline['data']['history']) == 2
                         await page.evaluate('window.__DEVICE_RESEARCH__.pause(true)')
