@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { CharacterInfo } from '../lib/api';
+import { fetchCharacters, type CharacterInfo } from '../lib/api';
 import { RuntimeImage } from '../components/RuntimeMedia';
 import Icon from '../components/ui/Icon';
 import CharacterCard from '../components/ui/CharacterCard';
@@ -9,7 +9,7 @@ import { useAdultContent } from '../lib/adult';
 import { useDocumentTitle } from '../lib/title';
 import { friendlyMessage } from '../lib/errors';
 import { useRuntimeAccess } from '../components/RuntimeGate';
-import { fetchBrowseCatalog, isCloudGuest } from '../lib/cloudGuest';
+import { isCloudGuest } from '../lib/cloudGuest';
 import { labels, useLanguage, usePreferences } from '../lib/appContext';
 import { recommend } from '../lib/recommendations';
 import './pages.css';
@@ -23,7 +23,7 @@ export default function Home() {
   useDocumentTitle(null);
   useEffect(()=>{
     let active=true;setLoading(true);setError(null);
-    fetchBrowseCatalog(guest,adult).then(([c])=>{if(active)setCharacters(c);})
+    fetchCharacters(adult).then(c=>{if(active)setCharacters(c);})
       .catch(e=>{if(active)setError({cause:e});}).finally(()=>{if(active)setLoading(false);});
     return()=>{active=false;};
   },[adult,guest,retry]);

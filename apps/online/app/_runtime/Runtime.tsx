@@ -14,7 +14,7 @@ import type { CharacterOpening } from '../../../web/src/lib/characterHandoff';
 import { connectionScope } from '../../../web/src/lib/remoteStore';
 import { onlineRouteGroup } from '../../../web/src/lib/onlineRoutes';
 import { legacyPath } from '../../../web/src/lib/legacyPath';
-import { ScreenView, type ScreenPath } from './views';
+import { ScreenView, useScreenModule, type ScreenPath } from './views';
 import '../../../web/src/index.css';
 
 const RemoteRuntime = lazy(async () => {
@@ -45,6 +45,7 @@ export default function Runtime({ path, opening, pending, onReady }: {
   const [revision, refresh] = useState(0);
   const [ready, setReady] = useState(false);
   const target = useExecutionTarget();
+  const View = useScreenModule(path, target === 'cloud' || target === 'pc');
   useEffect(() => {
     if (target === 'device' || target === 'local') {
       const route = legacyPath(location.hash, location.origin) ?? location.pathname + location.search;
@@ -101,7 +102,7 @@ export default function Runtime({ path, opening, pending, onReady }: {
 
   if (!ready || target === 'device' || target === 'local') return null;
   const runtime = <RuntimeGate pending={pending}><Routes><Route element={<AppShell />}>
-    <Route path={path} element={<ScreenView path={path} opening={opening} pending={pending} />} />
+    <Route path={path} element={View ? <ScreenView path={path} View={View} opening={opening} pending={pending} /> : pending} />
   </Route></Routes></RuntimeGate>;
   return <Router navigator={navigator} location={{
     pathname, search: query ? '?' + query : '', hash,

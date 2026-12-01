@@ -276,6 +276,34 @@ async def client_for(app, owner=None):
 
 
 @pytest.mark.asyncio
+async def test_snapshot_endpoint_preserves_selection_and_owner(config):
+    app = create_app(config)
+    owner, other = account(app.state.store), account(app.state.store)
+    from python.api.chat import _save_settings
+
+    for identity, label in ((owner, "first fixture"), (other, "second fixture")):
+        context = CloudStorageContext.for_owner(config.root / "tenants", identity)
+        context.directory.mkdir(parents=True)
+        with storage_context(context):
+            await _save_settings("selected", label, 0.8)
+            await _save_settings("excluded", "excluded fixture", 0.8)
+
+    async with await client_for(app, owner) as first, await client_for(app, other) as second:
+        responses = await asyncio.gather(
+            first.get("/api/cloud/sync/snapshot?session=selected"),
+            second.get("/api/cloud/sync/snapshot?session=selected"),
+        )
+    for response, label in zip(responses, ("first fixture", "second fixture"), strict=True):
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        data = response.json()
+        assert (data["revision"], data["deleted"]) == (0, False)
+        assert data["snapshot"]["selected_sessions"] == ["selected"]
+        settings = data["snapshot"]["tables"]["session_settings"]
+        assert [(row["session_id"], row["system_prompt"]) for row in settings] == [("selected", label)]
+
+
+@pytest.mark.asyncio
 async def test_public_app_auth_origin_and_local_admin_exclusion(config):
     app = create_app(config)
     async with await client_for(app) as client:

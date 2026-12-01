@@ -645,10 +645,10 @@ function ActiveChatSession() {
   }, []);
 
   useEffect(() => {
-    loadPresets();
+    if (!cloud_mode) loadPresets();
     loadCatalog();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showNsfw]);
+  }, [cloud_mode, showNsfw]);
 
   // 自動保存：設定変更から800ms後にDBへ永続化（セッション世代で古い保存を無効化）
   useEffect(() => {

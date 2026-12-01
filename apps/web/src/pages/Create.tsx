@@ -27,9 +27,9 @@ import { scopedKey } from '../lib/remoteStore';
 import { cloudOwner } from '../lib/cloudMode';
 import { useLanguage } from '../lib/appContext';
 import CloudLogin from '../components/CloudLogin';
-import { fetchBrowseCatalog, isCloudGuest } from '../lib/cloudGuest';
+import { isCloudGuest } from '../lib/cloudGuest';
 import type { CharacterInfo } from '../lib/api';
-import { fetchSessions } from '../lib/api';
+import { fetchCharacters, fetchSessions } from '../lib/api';
 
 type Draft = { document: PortableDocument; selected: boolean; histories: number[]; target?: LibraryItem; rating?: 'sfw' | 'nsfw'; copy?: boolean };
 const formats = ['ccv3-json', 'ccv3-png', 'charx', 'ccv2-json', 'ccv2-png', 'backup', 'original'];
@@ -51,7 +51,7 @@ function GuestCreate() {
   useDocumentTitle(en ? 'Create' : 'つくる');
   useEffect(() => {
     let active = true;
-    fetchBrowseCatalog(true).then(([c]) => { if (active) setSample(c.find(x => x.official && x.hook) ?? c[0] ?? null); }).catch(() => { /* The example is optional. */ });
+    fetchCharacters(false).then(c => { if (active) setSample(c.find(x => x.official && x.hook) ?? c[0] ?? null); }).catch(() => { /* The example is optional. */ });
     return () => { active = false; };
   }, []);
   const steps: [string, string][] = en

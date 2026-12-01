@@ -2282,3 +2282,137 @@ The browser observed one settings PUT, one quote POST and one stream POST on eve
 - The archived baseline and final candidate each verified 999 source files. Baseline archive `8a6dff2e88f6a1c6e9bd40560cb3202287d55b46d6a21097e129d64273343951`. Final candidate archive `b5df6eb4a2bfca43657a9353fc9bceea2147ff7201c9f05fde8074399099c48f`. Packages used the pinned dependency layers available on the local host.
 - No changes to production, staging or frozen sync schema. Mock traffic stayed local. Full raw timings, batch checks and measurement drivers are in `.artifacts/stage2-first-reply/round1/`.
 - Cleanup confirmed zero Stage 2 Docker containers, volumes, networks or image tags. The eight Penpot containers remained up.
+
+
+### 2026-12-02 · Backend performance loop · round 2
+
+Baseline `067afef`. Production-mode Chromium drove packaged Next and Vite through the same local Caddy site. Each block used a disposable stack and the round-1 fixture with 50 conversations, 2,004 messages, 240 messages in the long chat, summaries, 35 memories, four personas, two worlds, publication review records and credits. Each screen opened in a fresh signed-in browser context, then reloaded in that context. Cloud had 0.5 CPU, 288 MiB and 128 tasks. Next, Caddy and Relay were present. Eight Penpot containers remained running. The host reported 24 Docker CPUs and 44.87 GiB RAM. The final run alternated release order and frontend order. Browser checks and other fixture stacks also ran on the host. Treat the timings as descriptive.
+
+CDP counted same-origin browser API requests and transferred bytes, including response overhead. All KiB includes observed document and static resources through 800 ms after the useful-content observation. Worker precache traffic is outside the page CDP trace. Warm means same-profile reload with HTTP cache available. No measured reload was controlled by the worker. Installed-worker upgrade and offline behavior have separate checks. Next character detail has one additional server-side card fetch per render, excluded from browser counts. The local Next fixture process was restarted after Caddy wrote its test CA so that the server-side fetch trusted the certificate. Paints use Chromium FCP and the first animation frame after a visible screen-specific element. This was a character card, active composer, conversation row, visible history, profile counts, credit balance, creator section, persona row or publication record as appropriate. The creator marker measures the workspace section and can precede list population. The timeout was 3.5 s after DOMContentLoaded. Missing useful observations show in the n column. There were three attempts per frontend, screen, profile and build. Nearest-rank p95 is the maximum of available observations. Request counts include attempts without a useful observation.
+
+#### Findings and decisions
+
+1. **Next route module waterfall.** In the first three paired blocks, status completed about 310–319 ms before route data started on most Next screens. The route JavaScript request was launched after the gate, and its scripts had usually finished within about 15 ms. React's lazy fallback held the first useful render after those scripts finished. Moving the selected route import alongside the status check and rendering the fallback directly cut status-to-data gaps to 7–29 ms on Home, Discover, chat list, profile, credits, creator, personas and publication review. The long chat also had a nested lazy boundary, with a 434 → 125 ms gap after status. Only the selected screen's code starts early. The authenticated component still mounts under RuntimeGate and its existing owner scope. Character detail uses a separate SSR composer and did not improve.
+2. **Vite assets and public portraits.** Caddy already compressed most nontrivial API JSON with zstd in Chromium and gzip in the endpoint client. The Cloud boundary sent Vite JS/CSS and official portraits with `no-store, no-transform`. The Vite assets therefore arrived uncompressed and were downloaded on reload. Fingerprinted JS/CSS now get immutable cache headers and can be compressed. The five packaged official PNG paths can revalidate with their existing file validators. Fingerprinted Next behavior follows its previous policy. Documents, worker scripts, unversioned application assets and private API reads retain their existing policies. The three cold Home and Discover portraits still account for about 3.75 MB by themselves. Smaller thumbnails are the largest remaining transfer opportunity.
+3. **Avoided requests and wait.** Home consumed only characters from a three-request join. It now requests characters alone. Chat list requests the suggestions catalog only for zero or one populated chat, and the guest Create example and guest chat suggestions fetch only characters. Active Cloud chat no longer requests the unsupported prompt-presets endpoint. Device, local and paired-PC preset reads still use their existing path. Approved Works starts its first list request immediately and debounces text input only. Its first request followed status by 573 → 13 ms on Next and 562 → 355 ms on Vite in the loader screening runs. Request aborts and publication scope checks remain in force.
+4. **Cache scope and duplicate reads.** The official card endpoint returns a weak content ETag, with a distinct variant for the opening fields and validation required before reuse. Both representations are public, general-audience release data. The authenticated catalog merges private library rows, the publication catalog filters by viewer, and models and status can depend on the user or current deployment. Those stay uncached. Next character detail sometimes sends two status calls around mount and visibility. Each was about 5 ms in the initial trace and the return can refresh account access. No broad deduplication was justified. No repeated API polling appeared in the recorded load window. Production traces showed no general StrictMode duplicate requests.
+5. **Legacy snapshot.** The legacy JSON endpoint captured SQLite and serialized a large response on the event loop. Capture and response encoding now run in one worker job while the same owner lock is held. A concurrent profile probe used a separate account and started 5 ms after the snapshot request. Selection, workspace revision, pending-generation exclusion and the wire format remain intact. Manual ZIP export already runs in a worker. The paged download protocol already captures in a worker and validates the owner and workspace revision on each page.
+6. **Long reads and auth.** ActiveChat's history and settings already start together. The fenced read hashes stored context from the same SQLite read snapshot. The context inspector also reads summary source links and resolves memory scope on demand. The fenced history and context costs below did not justify changing revision semantics or dropping summary fields. Auth recheck uses a mock identity request, and refresh rotates then verifies. The gateway timings include outlying waits outside the timed owner resolver. Given the mock and host variance, they do not establish a reliable upstream tail. The owner, expiry and revocation checks remain intact.
+
+#### Request waterfalls
+
+Screens using the shared runtime first verify `/api/mobile/status`. On authenticated mount, profile prefetch overlaps with the screen effects once the gate opens. `/api/cloud/app/status` provides separate unified application controls. The Next character composer reads status directly.
+
+| Screen | Critical or useful content | Screen requests in the same wave and changes |
+|---|---|---|
+| Home | Character catalog for the hero and recommendations. The Next preview paints earlier. | Characters, worlds and sessions originally awaited together. Final issues only characters. Unified status is independent. |
+| Discover | Character cards and worlds. Next preview can paint without them. | Characters and worlds already overlap. Account-visible library contents stay scoped. |
+| Character | Next SSR card then composer status check. Vite has a public preview followed by runtime data. | Vite reads characters, worlds and sessions as a joined request group for detail, setting labels and existing chats. Next uses one server-side official card. |
+| Chats | Session rows and world labels after status. | Sessions and worlds already overlap. Characters now load when the list would display suggestions. Capabilities supply actions. |
+| Long chat | Fenced history for first visible message. Settings and models separately prepare editing. | Fenced history, settings, sessions, capabilities, models, characters, personas and worlds overlap. One unsupported Cloud presets read removed. Summaries and memory load on panel use. |
+| Profile | Stats use sessions and characters. Profile identity can render earlier. | Account balance, sessions and characters start together. |
+| Credits | Wallet result for balance and usage. | Account request after status. It remains a fresh owner-scoped read. |
+| Creator | Workspace and Library list. | Library, capabilities, sessions for usage counts and publication review data begin together. |
+| Personas | Persona list after status. | One scoped creator list read. World reads occur when that tab is selected. |
+| Publication review | Review queue items after status. | Queue, Library choices and consent reads overlap. |
+| Approved Works | Scoped catalog for first card. | Initial request starts without the text-input timer. |
+
+#### Screen measurements
+
+The package used for these three blocks predates a final chat-list retry cleanup that clears a stale suggestions error and avoids restarting the suggestions read during a list refresh. A separate final-image check confirmed five chat-list requests on both shells. The first paired browser captures without the asset policy change are in `paired.jsonl`. The final asset comparison is in `final-screens.jsonl`.
+
+Arrows show baseline → packaged candidate.
+
+**Next**
+
+| Screen | Profile | API requests | API KiB | All KiB | FCP p50/p95 (ms) | Useful p50/p95 (ms) | Useful n |
+|---|---|---:|---:|---:|---:|---:|---:|
+| home | cold | 6 → 4 | 6.3 → 5.0 | 4021 → 4020 | 92/116 → 84/96 | 710/749 → 407/415 | 3 → 3 |
+| home | warm | 6 → 4 | 6.5 → 5.0 | 3719 → 52 | 88/120 → 68/92 | 842/843 → 520/620 | 3 → 3 |
+| discover | cold | 5 → 5 | 5.6 → 5.5 | 3998 → 3998 | 68/88 → 76/104 | 683/691 → 439/700 | 3 → 3 |
+| discover | warm | 5 → 5 | 5.6 → 5.4 | 1199 → 29 | 84/116 → 260/420 | 856/879 → 539/557 | 3 → 3 |
+| character | cold | 2 → 1 | 3.7 → 1.9 | 294 → 292 | 112/152 → 160/444 | 184/204 → 235/838 | 3 → 3 |
+| character | warm | 1 → 1 | 2.1 → 2.1 | 8 → 8 | 72/76 → 80/240 | 103/119 → 121/331 | 3 → 3 |
+| chat list | cold | 6 → 5 | 6.5 → 3.7 | 1646 → 1644 | 68/72 → 68/152 | 697/726 → 471/766 | 3 → 3 |
+| chat list | warm | 6 → 5 | 6.7 → 3.7 | 1338 → 51 | 80/128 → 132/848 | 814/921 → 437/1169 | 3 → 3 |
+| long chat | cold | 12 → 11 | 9.5 → 9.4 | 1665 → 1654 | 72/72 → 64/84 | 902/902 → 687/694 | 3 → 3 |
+| long chat | warm | 12 → 11 | 9.7 → 9.5 | 1318 → 33 | 80/108 → 132/136 | 829/863 → 546/560 | 3 → 3 |
+| profile | cold | 5 → 5 | 8.0 → 7.9 | 391 → 392 | 72/144 → 68/88 | 725/730 → 474/644 | 3 → 3 |
+| profile | warm | 5 → 5 | 7.9 → 7.8 | 52 → 52 | 104/136 → 104/132 | 777/851 → 449/529 | 2 → 3 |
+| credits | cold | 3 → 3 | 4.6 → 4.5 | 368 → 368 | 64/64 → 88/188 | 651/652 → 455/584 | 3 → 3 |
+| credits | warm | 3 → 3 | 4.6 → 4.4 | 29 → 28 | 56/80 → 168/2224 | 808/813 → 475/2336 | 2 → 3 |
+| creator | cold | 6 → 6 | 4.2 → 4.0 | 418 → 418 | 60/60 → 64/132 | 651/656 → 411/801 | 3 → 3 |
+| creator | warm | 6 → 6 | 4.1 → 3.9 | 28 → 27 | 60/76 → 92/176 | 650/750 → 410/446 | 3 → 3 |
+| personas | cold | 3 → 3 | 2.5 → 2.4 | 333 → 333 | 52/64 → 76/288 | 657/660 → 430/806 | 3 → 3 |
+| personas | warm | 3 → 3 | 2.3 → 2.3 | 26 → 26 | 84/444 → 104/204 | 735/939 → 429/506 | 3 → 3 |
+| publication review | cold | 5 → 5 | 3.0 → 3.0 | 323 → 323 | 56/72 → 68/132 | 679/683 → 466/532 | 3 → 3 |
+| publication review | warm | 5 → 5 | 2.8 → 2.8 | 26 → 26 | 64/76 → 136/140 | 752/810 → 443/571 | 3 → 3 |
+| approved works | cold | 3 → 3 | 2.7 → 2.6 | 324 → 324 | 72/84 → 104/136 | 935/951 → 464/544 | 2 → 3 |
+| approved works | warm | 3 → 3 | 1.9 → 2.5 | 26 → 26 | 80/120 → 444/1052 | 961/961 → 595/1319 | 1 → 3 |
+
+**Vite**
+
+| Screen | Profile | API requests | API KiB | All KiB | FCP p50/p95 (ms) | Useful p50/p95 (ms) | Useful n |
+|---|---|---:|---:|---:|---:|---:|---:|
+| home | cold | 6 → 4 | 6.1 → 4.9 | 4874 → 4079 | 88/160 → 124/168 | 258/423 → 232/247 | 3 → 3 |
+| home | warm | 6 → 4 | 6.0 → 4.8 | 4873 → 50 | 232/412 → 88/1160 | 547/574 → 227/1649 | 3 → 3 |
+| discover | cold | 5 → 5 | 5.4 → 5.4 | 4851 → 4056 | 96/100 → 84/332 | 221/247 → 299/726 | 3 → 3 |
+| discover | warm | 5 → 5 | 5.4 → 5.4 | 4850 → 28 | 352/532 → 92/116 | 577/643 → 193/287 | 3 → 3 |
+| character | cold | 5 → 5 | 5.8 → 5.9 | 2469 → 1675 | 92/100 → 76/304 | 262/285 → 314/612 | 3 → 3 |
+| character | warm | 5 → 5 | 5.8 → 5.8 | 2468 → 28 | 304/1288 → 64/108 | 550/1462 → 300/339 | 3 → 3 |
+| chat list | cold | 6 → 5 | 6.3 → 3.6 | 2493 → 1696 | 136/188 → 132/216 | 266/387 → 305/376 | 3 → 3 |
+| chat list | warm | 6 → 5 | 6.3 → 3.6 | 2492 → 49 | 160/212 → 396/496 | 470/519 → 504/619 | 3 → 3 |
+| long chat | cold | 12 → 11 | 9.3 → 9.2 | 2472 → 1678 | 152/160 → 132/144 | 428/459 → 451/469 | 3 → 3 |
+| long chat | warm | 12 → 11 | 9.2 → 9.2 | 2471 → 31 | 276/424 → 160/208 | 560/756 → 480/537 | 3 → 3 |
+| profile | cold | 5 → 5 | 7.8 → 7.8 | 1207 → 413 | 88/88 → 136/208 | 260/269 → 330/359 | 3 → 3 |
+| profile | warm | 5 → 5 | 7.7 → 7.8 | 1206 → 50 | 176/372 → 100/444 | 470/600 → 373/725 | 3 → 3 |
+| credits | cold | 3 → 3 | 4.4 → 4.4 | 1183 → 389 | 92/152 → 172/464 | 216/218 → 236/722 | 3 → 3 |
+| credits | warm | 3 → 3 | 4.4 → 4.4 | 1183 → 26 | 308/316 → 192/200 | 480/611 → 388/409 | 3 → 3 |
+| creator | cold | 6 → 6 | 3.9 → 3.9 | 1312 → 429 | 120/132 → 132/356 | 482/530 → 496/806 | 3 → 3 |
+| creator | warm | 6 → 6 | 3.9 → 3.9 | 1311 → 26 | 252/284 → 116/120 | 649/678 → 468/551 | 3 → 3 |
+| personas | cold | 3 → 3 | 2.3 → 2.3 | 1200 → 395 | 84/136 → 168/292 | 478/493 → 646/785 | 3 → 3 |
+| personas | warm | 3 → 3 | 2.2 → 2.2 | 1199 → 24 | 480/556 → 104/176 | 1006/1295 → 606/610 | 2 → 3 |
+| publication review | cold | 5 → 5 | 2.8 → 2.8 | 1194 → 394 | 92/96 → 204/376 | 519/537 → 608/1059 | 3 → 3 |
+| publication review | warm | 5 → 5 | 2.8 → 2.8 | 1193 → 25 | 212/312 → 168/444 | 738/789 → 643/1033 | 3 → 3 |
+| approved works | cold | 3 → 3 | 2.5 → 2.5 | 1192 → 392 | 80/140 → 128/168 | 787/795 → 587/622 | 3 → 3 |
+| approved works | warm | 3 → 3 | 2.4 → 2.5 | 1191 → 24 | 192/216 → 92/124 | 857/861 → 506/585 | 3 → 3 |
+
+The first paired loader-only run had complete useful-content observations. Next cold p50 was 684 → 389 ms on Home, 676 → 401 ms on Discover, 677 → 409 ms on Chats and 832 → 530 ms on long chat. Approved Works improved from 914 → 405 ms on Next and 711 → 459 ms on Vite in those runs. The packaged asset run saw larger host tails. It confirms the byte reduction and most Next p50 gains. It does not establish a universal Vite cold-load gain or a general p95 improvement. On Vite Home, JS/CSS went from 1,184,286 to 370,778 bytes cold and 1,184,112 to zero on reload. The three official portraits went from 3,753,241 bytes on reload to 69 bytes of validation responses, with the bodies served from cache. Cold portrait bytes stayed at about 3.75 MB.
+
+#### Sync, context, auth and export
+
+Two alternating blocks with one first call and seven repeats per arm and endpoint. Through Caddy on the capped Cloud profile. Server time ends at response headers, after JSON encoding. Auth time is the measured owner resolver. A transport retry was not added to the application.
+
+| Request | First p50/p95 (ms) | Warm p50/p95 (ms) | Warm server p50 (ms) | Warm auth p50 (ms) | Body decoded / wire bytes |
+|---|---:|---:|---:|---:|---:|
+| snapshot | 67.2/73.3 → 47.3/64.5 | 82.6/94.0 → 40.9/64.7 | 69.3 → 29.5 | 1.0 → 1.0 | 1120004 → 1120004 / 41232 → 41252 |
+| selected snapshot | 21.6/23.8 → 26.3/35.7 | 18.3/30.2 → 18.0/54.5 | 10.7 → 9.3 | 1.0 → 1.0 | 182867 → 182867 / 8622 → 8622 |
+| history | 13.3/13.7 → 13.7/14.0 | 11.4/45.3 → 12.1/36.4 | 4.4 → 4.6 | 1.1 → 1.0 | 20138 → 20138 / 720 → 720 |
+| history fenced | 16.5/17.0 → 14.6/14.8 | 13.8/43.1 → 13.7/32.9 | 6.8 → 7.6 | 1.1 → 1.0 | 20224 → 20224 / 784 → 784 |
+| long context | 44.9/54.2 → 39.8/42.2 | 17.9/48.5 → 17.6/40.6 | 10.6 → 10.2 | 1.0 → 1.0 | 56264 → 56264 / 4037 → 4026 |
+| export | 38.4/41.5 → 41.6/42.7 | 40.3/81.7 → 44.5/67.2 | 25.8 → 36.1 | 1.1 → 1.0 | 41336 → 41330 / 41336 → 41330 |
+| profile | 8.4/9.3 → 8.6/9.5 | 8.4/10.9 → 8.2/37.3 | 2.0 → 1.9 | 1.0 → 1.0 | 83 → 83 / 83 → 83 |
+| recheck | 182.8/341.9 → 186.2/321.9 | 30.1/953.3 → 48.6/4573.2 | 19.7 → 22.4 | 18.6 → 20.7 | 83 → 83 / 83 → 83 |
+| refresh | 189.3/356.5 → 21.8/22.4 | 23.1/350.7 → 44.8/347.5 | 14.9 → 17.0 | 13.8 → 15.8 | 83 → 83 / 83 → 83 |
+| card | 8.4/9.1 → 8.0/8.4 | 8.4/29.6 → 8.5/11.1 | 1.8 → 1.9 | 0.0 → 0.0 | 512 → 512 / 512 → 512 |
+| profile during snapshot | 63.3/70.9 → 42.5/43.5 | 47.6/61.5 → 20.1/30.3 | 2.4 → 2.1 | 1.3 → 1.2 | 83 → 83 / 83 → 83 |
+| profile during export | 19.5/24.4 → 13.7/16.1 | 13.7/51.2 → 14.1/26.6 | 5.4 → 5.3 | 2.0 → 2.0 | 83 → 83 / 83 → 83 |
+| card validation | — → 8.3/9.3 | — → 8.3/9.7 | — → 1.9 | — → 0.0 | — → 0 / — → 0 |
+
+The complete legacy snapshot was about 1.12 MB decoded and 41 KB on the wire. The worker moved both snapshot capture and JSON encoding off the event loop and reduced warm p50 by about 42 ms. This change preserves the existing limits and representation. The versioned paged download test with the same account measured four transfers per selection. Full capture was 330.7/473.4 ms p50/p95, then 266.7/290.9 ms for eight sequential pages and 41,834 wire bytes. Selecting the long chat was 190.1/211.8 ms to capture and 139.6/173.4 ms for five pages and 8,840 wire bytes. The fixture verified that all 2,004 or 240 expected messages arrived and closed each transfer before starting another. The one active transfer limit rejected an initial fixture run that left a completed download open. The paged path has a different capacity and recovery contract. Keep it and use the capture and page timings to prioritize further investigation.
+
+#### Verification
+
+- Passed `pnpm typecheck` and full web Vitest after the last code change, 1,970 tests in 107 files.
+- Passed 312 pytest cases across Cloud, account profile, one-shot, queue, parity and accounting, models, conversation parity, memory, portable runtime, release Relay, rollout, route groups, unified bridge and release source collection. The cache-policy tests cover validation, public-card variants, and exclusions. The snapshot endpoint test verifies that two concurrent owners receive only their own selected settings. Both test files were already in the release source list.
+- Passed workflow browser scripts `e2e_unified_entry`, `e2e_cloud_login`, `e2e_cloud_target_switch`, `e2e_runtime_sync_language`, `e2e_publications`, `e2e_offline_cache`, `e2e_commercial_ui`, `e2e_history_mutations`, `e2e_generation_commits`, `e2e_device_generation_lock`, `e2e_device_target_switch`, `e2e_remote` and `e2e_sync_selection`. The first generation-commit run saw a source change during the test. It passed the stable-source rerun with 84 cases.
+- Passed final packaged Linux route waves, rollback, companion recovery, installed worker upgrade and offline chat. Two paced Cloud account-switch journeys passed on the final package, including mock send, settled history, draft isolation and recovery. No frozen schema changes or external provider traffic.
+- Raw safe-metadata traces, scripts, timings and host samples are under `.artifacts/stage2-first-reply/round2/`. Verified baseline, measured and final bundles are in the sibling `round2-base`, `round2-final` and `round2-verified` directories.
+- Cleanup confirmed zero Stage 2 Docker containers, volumes, networks and image tags. All eight Penpot containers remained running.
+
+#### Round 3 priorities
+
+1. Serve responsive smaller official portraits on Home and Discover. The three original images still cost about 3.75 MB cold. Measure image paint on a shaped mobile connection with CPU constrained.
+2. Start the first Next Runtime download earlier on the common shell and measure JavaScript work through the status start. Even after the route waterfall fix, cold status usually starts several hundred milliseconds after navigation. Check intent warming and Vite's remaining lazy creator and publications fallback delay separately.
+3. Trace a larger chat with the settings and memory panel open and quantify which ancillary catalog/list reads can wait for intent. Existing fenced history and context are small enough in this fixture that eliminating the transaction fence or changing the API projection is unwarranted.
+4. Break down paged snapshot capture and sequential page reads on larger selected workspaces. Keep the owner and revision checks and frozen sync schemas. Auth refresh and manual export rank lower until a stable run reproduces their tails under realistic delays.

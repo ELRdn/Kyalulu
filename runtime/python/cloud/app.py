@@ -2,6 +2,7 @@
 
 import asyncio
 import anyio
+import hashlib
 import json
 import re
 import time
@@ -9,7 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from uuid import uuid4
 from urllib.parse import urlsplit
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse, FileResponse, HTMLResponse
 from fastapi.routing import APIRoute
 from sse_starlette.sse import EventSourceResponse
@@ -31,6 +32,8 @@ from .router import backend_block, public_route, require_current_consent
 from .router import public_routes
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+HASHED_VITE_ASSET = re.compile(r"/assets/[\w.-]+-[a-zA-Z0-9_-]{8}\.(?:js|css)")
+OFFICIAL_PORTRAIT = re.compile(r"/icons/(?:mocha-[12]|rei-senpai|shion-butler-[12])\.png")
 HASHED_ONLINE_ASSET = re.compile(
     r"/_next/static/(?:chunks|css)/(?:[^/]+/)*(?:[^/]+[.-])?[0-9a-f]{16}\.(?:js|css)"
 )
@@ -166,6 +169,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         if len(json.dumps(value, ensure_ascii=False).encode()) > 60_000:
             raise CloudError("safety_input_too_large", 413)
 
+    card_path = re.compile(r"/api/cloud/public/characters/[a-z0-9][a-z0-9_-]{0,79}")
     class Boundary:
         def __init__(self, app):
             self.app = app
@@ -182,7 +186,8 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                 or re.fullmatch(r"/api/community/(?:works(?:/[^/]+(?:/comments)?)?|authors/[^/]+)", request.url.path) is not None
                 or re.fullmatch(r'/api/cloud/app/works(?:/[^/]+)?', request.url.path) is not None
             )
-            public = request.url.path in {
+            public_card = request.method == "GET" and card_path.fullmatch(request.url.path) is not None
+            public = public_card or request.url.path in {
                 "/api/health",
                 "/api/mobile/status",
                 "/api/cloud/status",
@@ -192,9 +197,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                 "/api/cloud/billing/webhook",
                 "/api/cloud/app/rewards/webhook",
                 "/api/cloud/app/eligibility",
-            } or (request.method == "GET" and re.fullmatch(
-                r"/api/cloud/public/characters/[a-z0-9][a-z0-9_-]{0,79}", request.url.path
-            ) is not None)
+            }
             try:
                 if request.headers.get("host") != urlsplit(config.origin).netloc:
                     raise CloudError("invalid_host", 400)
@@ -231,20 +234,29 @@ def create_app(config=None, *, transport=None, ad_provider=None):
 
                 async def private_send(message):
                     if message["type"] == "http.response.start":
+                        # This route serves only release-owned general-audience cards.
+                        cacheable_card = public_card and message["status"] in {200, 304}
                         headers = [
                             (k, v)
                             for k, v in message.get("headers", [])
-                            if k.lower() != b"cache-control"
+                            if k.lower() != b"cache-control" or cacheable_card
                         ]
-                        if request.url.path.startswith('/api/'):
+                        if cacheable_card:
+                            cache = None
+                        elif request.url.path.startswith('/api/'):
                             cache = b"no-store"
                         elif message["status"] in {200, 206, 304} and HASHED_ONLINE_ASSET.fullmatch(request.url.path):
                             # Packaged and retained chunk names identify immutable bytes.
                             cache = b"private, max-age=31536000, immutable"
+                        elif message["status"] in {200, 206, 304} and HASHED_VITE_ASSET.fullmatch(request.url.path):
+                            cache = b"public, max-age=31536000, immutable"
+                        elif message["status"] in {200, 206, 304} and OFFICIAL_PORTRAIT.fullmatch(request.url.path):
+                            cache = b"public, no-cache"
                         else:
                             cache = b"no-store, no-transform"
+                        if cache is not None:
+                            headers.append((b"cache-control", cache))
                         headers += [
-                            (b"cache-control", cache),
                             (b"x-content-type-options", b"nosniff"),
                             (b"referrer-policy", b"no-referrer"),
                         ]
@@ -422,13 +434,21 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         return await community_call(request,community.report,body.get("work_id"),body.get("reason"))
 
     @app.get("/api/cloud/public/characters/{character_id}")
-    async def public_character(character_id: str, opening: bool = False):
+    async def public_character(character_id: str, request: Request, opening: bool = False):
         from python.cloud.public_pages import official_character
 
         card = official_character(character_id, include_opening=opening)
         if card is None:
             raise CloudError("character_not_found", 404)
-        return card
+        response = JSONResponse(card)
+        # Weak validation works for identity, gzip and zstd representations.
+        tag = '"' + hashlib.sha256(response.body).hexdigest() + '"'
+        headers = {"cache-control": "public, no-cache", "etag": "W/" + tag}
+        if any(candidate.strip().removeprefix("W/") in {"*", tag}
+               for candidate in request.headers.get("if-none-match", "").split(",")):
+            return Response(status_code=304, headers=headers)
+        response.headers.update(headers)
+        return response
 
     @app.get("/source.tar.gz")
     async def corresponding_source():
@@ -715,10 +735,15 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         owner = request.state.owner
         async with locks.setdefault(owner, asyncio.Lock()):
             selected = request.query_params.getlist("session") or None
-            return {
-                **sync.revision(owner),
-                "snapshot": export_snapshot(get_db_path(storage.DB_PATH), selected),
-            }
+            path = get_db_path(storage.DB_PATH)
+
+            def capture():
+                return JSONResponse({
+                    **sync.revision(owner),
+                    "snapshot": export_snapshot(path, selected),
+                })
+
+            return await anyio.to_thread.run_sync(capture)
 
     @app.post("/api/cloud/sync/snapshot")
     async def sync_push(request: Request):

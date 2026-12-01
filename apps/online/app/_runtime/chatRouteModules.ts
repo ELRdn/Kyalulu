@@ -1,4 +1,4 @@
-function routeModule<T>(importModule: () => Promise<{ default: T }>) {
+export function routeModule<T>(importModule: () => Promise<{ default: T }>) {
   let loaded: { default: T } | undefined;
   let pending: Promise<{ default: T }> | undefined;
   return {
