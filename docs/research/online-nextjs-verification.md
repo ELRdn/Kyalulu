@@ -1551,3 +1551,612 @@ Run `verify.py webkit firefox --candidate` and `verify_device_shell.py webkit --
 | 4. Remaining online pages | Route switches, account and role checks, publication withdrawal and language changes in the local browser suite | Validate all selected routes with staging configuration and roles. |
 | 5. Device, remote PC and PWA | Desktop Chrome offline GGUF on the preceding build, Firefox and WebKit shell upgrades and transport-loss recovery, legacy data import, sync conflicts and fixture Relay switching | Verify an installed upgrade, inference and recovery on physical Android and iPhone devices. Exercise the real Relay and paired PC. |
 | 6. Cutover and retirement | Latest release and companion image, local wave checks, proxy and image recovery preserving fixture history | Production authorization, live observation, followed by legacy online delivery retirement. |
+
+## 2026-12-01 · Stage 2 candidate `1ce9772`
+
+Built from the clean detached checkout of `1ce9772a4e8ce08e8daf74d56a57f69f88fc7949`. Windows Node 26.5.1, pnpm 10.30.1 and uv 0.12.5 ran through WSL interop. The pinned SDK inputs matched all 56 SDK and four runtime digests at llama revision `46ca246de9bb1c35269722a6240d37d9dfd79cad`. Both archives bind the unified worker to `https://relay.kyalulu.com`. The candidate also binds the Next build to that origin.
+
+### Exact release pair
+
+| Archive under `.artifacts/stage2/` | SHA-256 | Next build ID | Worker | Verified members |
+|---|---|---|---|---:|
+| `candidate/kyalulu-cloud.tar.gz` | `48da85ab935a90889fcbc1a72448becfba559dcb1d36f59ab11b4900bcc93676` | `5YQRdXYA8FNm3eo4zXJpn` | `8e74f3a0d4128a84ece1` | 736 |
+| `recovery/kyalulu-cloud.tar.gz` | `f646d26e295bed7b2eeceb1b689ebeaca1e4d5e73e1dcd0560867c10ab1f9cc3` | — | `128b99b1cc841fcbc177` | 450 |
+
+The corresponding-source archive SHA-256 values are `1e9e6d38230f677267d356b525ca7418c59dc217397094ab636879e349323c41` and `a13252d75c527031e1dc16b11b31780006848e684af4b7d50214049f32436f50` in release order. All 1,545 corresponding-source members matched by path and content across the archives, and the verifier compared 996 worktree files for each. The candidate and recovery each retain all 117 Next static files and 50 hashed assets in the eligible immutable inventory of the verified historical `2dd25ec38bea01165df6` worker. Recovery also retains the 117 Next static files and 50 hashed assets in the candidate's worker inventory. These inventory counts include paths the releases share.
+
+The catalog generator run under the installed Python 3.14.7 changed the tracked Unicode casefold table. I restored the committed table and rebuilt both frontends before packaging. The clean rebuild changed the unified device chunk hash. The older archive at SHA-256 `6e21cdaf1c7d45792124f2140d676fc3d425508ced5bb574d8c16e80139ebdef` supplied the verified retained assets.
+
+```powershell
+pnpm install --frozen-lockfile
+uv sync --locked --all-packages --all-extras --no-install-workspace
+uv run --no-sync python scripts/build_app_catalog.py
+# Restore the committed casefold table when regeneration changes it.
+$env:VITE_RELAY_ORIGIN = 'https://relay.kyalulu.com'
+pnpm --filter web build:app
+pnpm --filter online build
+uv run --no-sync python scripts/sync_online_route_groups.py
+$base = '.artifacts/stage2'
+uv run --no-sync python scripts/prepare_cloud_bundle.py --online --web-dist .artifacts/unified-app --retain-web "$base/prior/web" --expected-relay-origin $env:VITE_RELAY_ORIGIN --output "$base/candidate"
+# Verify the candidate and extract it before packaging the companion.
+uv run --no-sync python scripts/verify_online_release.py "$base/candidate" --expected-sha256 48da85ab935a90889fcbc1a72448becfba559dcb1d36f59ab11b4900bcc93676 --expected-relay-origin $env:VITE_RELAY_ORIGIN --compare-worktree
+uv run --no-sync python scripts/prepare_cloud_bundle.py --unified --web-dist .artifacts/unified-app --retain-web "$base/candidate/package/web" --retain-web "$base/prior/web" --expected-relay-origin $env:VITE_RELAY_ORIGIN --output "$base/recovery"
+uv run --no-sync python scripts/verify_online_release.py "$base/recovery" --expected-sha256 f646d26e295bed7b2eeceb1b689ebeaca1e4d5e73e1dcd0560867c10ab1f9cc3 --expected-relay-origin $env:VITE_RELAY_ORIGIN --compare-worktree
+```
+
+`prepare_cloud_bundle.py` ran the PWA preparation, built-manifest route validation, source collection and retained-asset integrity checks. The `verify-pair.ps1` fixture computed each SHA-256 independently with `Get-FileHash` and extracted the verified archive with `tar.exe`. Reports are in `.artifacts/stage2/{candidate,recovery}-verification.json`.
+
+### Linux Docker and browser recovery
+
+Docker Desktop 29.9.2 ran the extracted Linux amd64 pair behind Caddy 2.10.2 with the application and Relay names mapped within the loopback fixture. Next and Cloud ran non-root with read-only filesystems. The running application, Cloud runtime and web assets matched the archive manifest byte for byte. The shared route manifest exercised all 80 individual group/route combinations across 20 routes, as well as the character-only pilot and pilot, quarter, and all cohorts. The bundled probe rejected a deliberately incorrect wave. Public checks covered rendered Mocha HTML, canonical URL, CSP nonce, image optimization, hydration and immutable assets, the corresponding-source download, and device and migration headers.
+
+- The local identity callback returned the guest to the intended chat. One quote and one generation produced one durable turn and one settlement with zero outstanding holds. Reload preserved the saved reply. Holding the App Router request after account A's opening, switching to B, and resuming caused the destination to read B's status and history only. Restoring A recovered the draft. This switch produced zero quote or generation POSTs.
+- Switching all page groups to Vite preserved Cloud history, an unsent draft and a fetched Next chunk. The proxy kept the prior release's immutable chunk byte-identical. Stopping the Cloud writer before changing to the recovery image preserved the history and draft and restored the verified recovery worker.
+- Chromium installed the Vite recovery worker and upgraded to the candidate on the same Docker-backed HTTPS origin. It reopened the device conversation offline. Activation of the companion worker preserved the saved history messages, draft and pending outbox. Recovery served the expected worker bytes and the held Next chunk. The device test exercised the existing stored opening with no inference weights.
+
+```powershell
+docker build --build-arg NODE_VERSION=26.5.1 --build-arg NEXT_BUILD_ID=5YQRdXYA8FNm3eo4zXJpn -t kyalulu-stage2-online:candidate "$base/candidate/package/online"
+docker build -t kyalulu-stage2-cloud:candidate "$base/candidate/package"
+docker build -t kyalulu-stage2-cloud:recovery "$base/recovery/package"
+$env:PYTHONPATH = 'runtime'
+uv run --no-sync python "$base/rehearse-linux.py"
+uv run --no-sync python "$base/linux-account.py"
+uv run --no-sync python "$base/linux-device.py"
+uv run --no-sync python tests/e2e_next_device_upgrade.py --old "$base/recovery/package/web" --new "$base/candidate/package/web" --rollback "$base/recovery/package/web"
+uv run --no-sync python -m pytest tests/test_online_release_relay.py tests/test_online_rollout_probe.py tests/test_online_route_groups.py -q
+uv run --no-sync python -m pytest tests/test_cloud_parity.py tests/test_cloud_model_choices.py tests/test_cloud_cost_accounting.py -q
+```
+
+The 13 release checks and 81 opening, revision validation, quote and accounting checks passed. Linux rehearsal evidence is in `.artifacts/stage2/results.json`, `linux-account-result.json` and `linux-device-result.json`. The preliminary Windows Caddy coexistence driver stopped at its single-CSP-header assertion. The subsequent Linux rehearsals exercised the intended login, account-switch and worker cases and completed their cleanup assertions.
+
+### Matched first-reply measurement
+
+The exact candidate and its bundled Vite fallback served the signed-in Mocha character journey through the same Windows-hosted Linux Docker stack. Chromium 151.0.7922.34 used fresh 393 × 852 mobile contexts with DPR 2, empty HTTP caches on entry, normal cache reuse within each visit, blocked workers, and 80 ms latency with 2 Mbps download and 750 kbps upload. Synthetic accounts started with the same eligibility, consent, credits and empty history. FastAPI used a deterministic in-process provider with a 120 ms fixture delay. The per-condition order alternated Vite/Next and Next/Vite across four paired blocks of eight simultaneous visits per frontend. The same CPU set and container settings applied throughout. Next had 1 CPU and 288 MiB, FastAPI 0.5 CPU and 288 MiB, Caddy 0.25 CPU and 192 MiB, and Relay 0.25 CPU and 96 MiB.
+
+Input timing ends at the first editable character field. The two submit timings start at the browser's submit-button click. Editable chat is the first rendered, enabled chat textarea. First reply is the first observed painted frame, sampled with two animation frames after the fixture reply appears in the DOM. The immediate visits had 38–84 ms from filling the draft to click. The representative draft visits had 2,558–2,609 ms. The drafting interval is outside both submit metrics.
+
+| Condition and metric | Vite p50 / p95, seconds | Next p50 / p95, seconds | Successful n per frontend | Failed or timed out per frontend |
+|---|---:|---:|---:|---:|
+| Immediate · usable public input | 5.943 / 6.063 | 1.797 / 2.011 | 32 | 0 |
+| Immediate · submit to editable chat | 1.226 / 2.203 | 2.345 / 2.804 | 32 | 0 |
+| Immediate · submit to first reply | 3.009 / 5.824 | 3.859 / 4.342 | 32 | 0 |
+| Draft · usable public input | 5.909 / 5.951 | 1.764 / 1.987 | 32 | 0 |
+| Draft · submit to editable chat | 0.937 / 1.247 | 1.888 / 2.097 | 32 | 0 |
+| Draft · submit to first reply | 2.496 / 2.694 | 3.243 / 3.691 | 32 | 0 |
+
+All 128 main visits completed, with one quote, provider generation, saved turn and settlement per visit. Reload produced zero duplicate sends. The ledgers finished with zero outstanding holds. Four preliminary smoke visits, one per frontend and condition, passed and were excluded from the table. No main visits were excluded.
+
+| Next as a percentage of Vite | Immediate, estimate (95% interval) | Draft, estimate (95% interval) | Budget verdict |
+|---|---:|---:|---|
+| Usable input p50 | 30.2% (28.4–31.3%) | 29.9% (29.3–31.1%) | Pass in both at ≤80% |
+| First reply p50 | 128.3% (77.0–141.0%) | 129.9% (124.4–141.8%) | Fail in both at ≤110% |
+| First reply p95 | 74.6% (66.2–136.6%) | 137.0% (125.7–140.5%) | Immediate point estimate passes. Draft fails at ≤115%. |
+
+The intervals use 8,000 bootstrap replicates of the paired blocks and visits within each block. With 32 visits per frontend and condition, the nearest-rank p95 is the second-largest observation. One immediate Vite batch had a 5.26 s median first reply, compared with 2.61–3.08 s in its other batches. It remains in the analysis. Next was slower in three of the four immediate pairs and all four draft pairs. The local p95 is indicative. **Chat rollout is blocked by the first-reply budget.**
+
+| Median phase span in ms | Immediate Vite | Immediate Next | Draft Vite | Draft Next |
+|---|---:|---:|---:|---:|
+| Submit to atomic opening write start | — | 35 | — | 29 |
+| Atomic write start to App Router request | — | 598 | — | 545 |
+| Submit to split opening intro response complete | 643 | — | 453 | — |
+| App Router request to destination account check start | — | 1,103 | — | 386 |
+| Status request to completed body | 306 | 99 | 252 | 101 |
+| Status body complete to quote request | 618 | 569 | 502 | 793 |
+| Submit to quote request | 1,796 | 2,395 | 1,381 | 1,922 |
+| Quote duration in browser / FastAPI | 295 / 239 | 571 / 436 | 311 / 270 | 550 / 438 |
+| Quote body complete to generation dispatch | 1 | 1 | 1 | 1 |
+| Submit to generation dispatch | 2,070 | 3,088 | 1,682 | 2,429 |
+| Generation dispatch to reply visibility observed by driver | 1,216 | 1,158 | 1,071 | 1,024 |
+
+Every phase median in the table uses 32 visits. The atomic write span includes the response and the time until App Router dispatch. On Next, all 64 opening writes returned 201. The destination status request preceded the history request. Next's App Router request to status start was substantially longer on immediate submits, with eight runtime scripts per draft visit already available before navigation in the drafting condition. The quote started 0.60 s later on immediate visits and 0.54 s later after drafting. The browser quote interval increased by 276 and 239 ms, of which FastAPI elapsed time accounted for 197 and 168 ms at the median. Generation dispatched about 1.02 s and 0.75 s later. After dispatch, the driver observed the reply slightly sooner on Next in both conditions. These are medians of overlapping phase measurements. The results locate the delay before dispatch and leave the contribution of each underlying scheduling or storage operation open. The candidate retained its opening transaction, destination account check, history revision validation, quote binding, and save and settlement paths.
+
+```powershell
+uv run --no-sync python "$base/measure-stage2.py" --smoke
+uv run --no-sync python "$base/measure-stage2.py"
+uv run --no-sync python "$base/summarize-stage2.py"
+docker image rm kyalulu-stage2-online:candidate kyalulu-stage2-cloud:candidate kyalulu-stage2-cloud:recovery
+```
+
+The timing adapter reused the opening comparison and transport fixtures with the pinned images. The full evidence is under `.artifacts/stage2/` in `same-release.json`, `completed-batches.json`, and `latency-summary.json`. The temporary Compose containers, networks, volumes and three stage images were removed.
+
+### Developer preview experiment
+
+In a disposable source copy of the candidate, each frontend gained a read-only `/character-spotlight/:characterId` route using the existing official catalog. Both previews returned the public heading and content, the canonical path and the revised `og:title`. Five paired runs measured process launch to the first verified HTML response and one metadata save to the next verified HTML response. The Vite path used prebuilt assets with FastAPI and Uvicorn WatchFiles forced polling. Next used webpack `dev` with `.next` cleared between starts, against the already running FastAPI fixture. Both previews ran on Windows loopback, with HTTP polls spaced 50 ms apart. The timing captures crawler-visible HTML and metadata.
+
+| Operation | Vite + FastAPI | Next |
+|---|---:|---:|
+| Files changed for the detail page | 5 | 2 authored + 1 generated |
+| Manual route or allowlist declarations | 5 (4 repeats after the first) | 2 (1 repeat after the first) |
+| Files changed for the metadata edit | 1 | 1 |
+| Cold preview startup, median of 5 (range) | 2,729 ms (2,700–2,740) | 7,401 ms (7,130–8,136) |
+| Edit to verified preview, median of 5 (range) | 20,134 ms (19,484–20,484) | 1,701 ms (1,673–1,740) |
+
+Vite used a view and React Router declaration, the two guest route checks, a WebDist route allowlist entry, and a branch in the SSR metadata renderer. Next used the filesystem route and the shared rollout manifest, which regenerated the Caddy matcher. The metadata suffix lived in `public_pages.py` for Vite and the new route page for Next. The Vite edit time includes the full Windows Uvicorn autoreload cycle.
+
+The copy came from `git archive HEAD`. Setup ran `pnpm install --frozen-lockfile`, `python scripts/sync_online_route_groups.py --write` and `pnpm --filter web build:app`. The preview driver started `python -m uvicorn preview_cloud:factory --factory --host 127.0.0.1 --port PORT --reload --reload-dir PATH --no-access-log` for the legacy path and `node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port PORT` from `apps/online`. The experimental source copy was removed. The individual times are in `.artifacts/stage2/dx-results.json`.
+
+
+### 2026-12-01 · Stage 2 first-reply diagnosis and fix
+
+The diagnostic run rebuilt the archived `1ce9772` packages using their release Dockerfiles and ran the Stage 2 matrix in two alternating pairs of eight visits per frontend and condition. All 64 visits produced one quote, one provider generation, one saved turn and one settlement. Reloads sent zero duplicate turns and the ledgers had zero outstanding holds. Chromium 151.0.7922.34 used the original mobile viewport, network shaping, HTTP cache, disabled workers, mock provider, CPU set and container quotas. The diagnostic run added browser User Timing marks, CDP request and script-evaluation events, ASGI response timings and worker-side timing for the aiosqlite calls. The measurements below are medians, with 16 visits per frontend and condition unless indicated. The clock domains stay separate.
+
+| Phase (ms) | Immediate Vite | Immediate Next | Draft Vite | Draft Next |
+|---|---:|---:|---:|---:|
+| Opening PUT inside FastAPI | — | 738 | — | 760 |
+| Opening PUT from Chromium dispatch to headers | — | 766 | — | 785 |
+| Opening headers to first App Router GET | — | 5 | — | 6 |
+| App Router GET to headers | — | 102 | — | 152 |
+| App Router GET to last Runtime script complete | — | 1,251 | — | 28 |
+| App Router GET to last route-entry script complete | — | 972 | — | 419 |
+| Chromium script evaluation through status dispatch | — | 17 | — | 14 |
+| Destination status inside FastAPI | — | 2 | — | 3 |
+| Status body complete to first history dispatch | −348 | 216 | −324 | 427 |
+| History and settings request overlap, from history dispatch to the later body | 539 | 438 | 465 | 377 |
+| Later history or settings body to quote dispatch | 564 | 26 | 523 | 29 |
+| Quote inside FastAPI | 323 | 591 | 335 | 561 |
+| Quote preparation, history snapshot and revision check | 49 | 202 | 48 | 224 |
+| Quote preparation, memory scope | 78 | 114 | 74 | 91 |
+| Quote SQLite work, total worker CPU | 4 | 4 | 3 | 3 |
+| Quote SQLite work, total worker completion to awaiting coroutine resume | 139 | 290 | 152 | 271 |
+
+- **Opening.** The application awaited the atomic opening response. The write returned HTTP 201 in every Next visit. FastAPI accounted for nearly the entire interval before the App Router GET, and the browser started that GET within 5–6 ms of having the response headers. The success response carries the revision and the proxy's current route-delivery signal.
+- **App Router and Runtime.** The browser transferred a median of 89,422 encoded bytes for the eight Runtime scripts in the immediate condition. All eight came from cache in every draft visit. The cold route-entry scripts added about 3.3 KB and the chat-only scripts about 58 KB. The archive's independent Stage 2 run measured 940 versus 16 ms to the last Runtime script from the route request. In the diagnostic run, the original route-entry chunks still loaded after the route request. The RSC response was about 2.1 KiB where CDP reported loading completion (9 immediate, 11 draft). Its header wait had a long tail (891 and 489 ms at p95), and the browser's cumulative script-evaluation time was 17 and 14 ms. The timing difference between drafting conditions comes primarily from transferring the cold Runtime scripts. The trace includes the full interval before the status fetch and leaves some post-script mount and scheduling time unattributed.
+- **Destination status to quote.** On Next, the destination's status preceded history in every visit. The browser started history and settings together. In the original Stage 2 run, the later of the last chat-only script completion and the status body preceded history dispatch by 201 ms on immediate visits and 463 ms on draft visits. When history and settings had both arrived, a Next quote followed in about 25–29 ms. On Vite, an additional settings PUT preceded the quote. The longer Next draft interval is before history dispatch, where the chat view mounts on the status-protected route.
+- **Quote.** Both frontends reached the same FastAPI preparation and history resolver. Next supplied the opening revision in all 32 quotes and Vite captured one in all 32. The surplus elapsed time concentrated in the history snapshot and memory scope. In the history resolver alone, waiting for the coroutine to resume after SQLite worker completion took 86 and 154 ms on Next versus 22 and 36 ms on Vite. Total SQLite worker CPU was roughly equal. The median cgroup throttle-period increase during a quote was 5.5 and 5 on Next versus 3 in both Vite conditions. These counters include all concurrent requests; the coroutine timing gives the direct evidence of scheduling delay. The earlier revision-mode and CPU-quota experiments also leave the revision handshake as the production path. The reason each request encountered the particular run-queue delay remains host- and workload-dependent.
+- **Dispatch.** The original Stage 2 traces show approximately 1 ms from quote completion to generation dispatch and similar dispatch-to-visible-reply timings across frontends.
+
+The diagnostic driver and timing summaries are in `.artifacts/stage2-first-reply/`. Run `measure.py baseline --diagnose` on the rebuilt baseline images and `report-phases.py .artifacts/stage2-first-reply/baseline/diagnosis` to aggregate the trace. Timings stored by the added probes use fixed endpoint labels and numeric measurements.
+
+
+The one-factor screens used two alternating blocks of eight Next visits per arm and condition, comparing each packaged variant with the archived candidate. The timed workload retained the Stage 2 setup. The later screens ran the same cross-account and reload assertions in groups of four after the timed interval. Every completed visit recorded one quote, generation, saved turn and settlement, with zero outstanding holds. The snapshot screen stopped during its final control block.
+
+| First-reply p50 per paired block, control → trial (s) | Immediate pair 1 / pair 2 | Draft pair 1 / pair 2 | Disposition |
+|---|---:|---:|---|
+| App Router prefetch during the opening PUT | 4.646 → 4.647 / 4.634 → 4.108 | 3.661 → 4.012 / 3.580 → 4.256 | Reverted. The RSC prefetch started with the PUT and caused additional route requests. Draft first reply regressed in both orders. |
+| Runtime byte fetch as soon as the signed-in composer is available | 4.342 → 3.692 / 4.512 → 3.825 | 3.931 → 3.619 / 4.044 → 4.001 | Immediate gain repeated. All 16 immediate trial visits reused eight Runtime scripts. |
+| State-driven Next chat view loading in place of the lazy boundary | 4.120 → 3.803 / 4.010 → 4.142 | 3.158 → 3.571 / 3.229 → 3.958 | Reverted. The status-to-history phase improved in one draft order but the first-reply gain did not repeat. |
+| Combine SELECT and fetch into one SQLite worker call per stored-context query | 4.356 → 3.701 / — → 4.027 | 3.439 → 3.454 / 3.450 → 3.165 | Reverted. FastAPI quote medians were 490 → 381 ms in the first immediate pair and 437 → 588 / 491 → 476 ms in the draft pairs. The run stopped before any sends in the last immediate control block. The 56 completed visits are retained in the partial evidence. |
+| Also fetch the two chat route-entry scripts, compared with early Runtime fetching alone | 3.303 → 3.037 / 3.545 → 3.861 | 3.728 → 3.895 / 3.588 → 3.336 | Reverted. Both route-entry fetches completed before submit in the trial arms. First reply changed direction in the reverse order. |
+| Start the two history and settings reads immediately after destination authorization, fixture only on the retained build | 3.140 → 4.971 / 3.578 → 3.179 | 3.078 → 3.053 / 3.238 → 3.419 | Discarded. All 32 trial visits adopted both reads and draft history dispatch moved from 477–505 ms after the status body to 2 ms. Draft first reply changed direction. In the first immediate pair, the trial's status was already about 2.1 s later before the read change could act. |
+
+The retained prototype changes `apps/online/app/characters/[characterId]/CharacterComposer.tsx`. Once the signed-in Cloud composer is available and both Next route groups are enabled, it starts the existing low-priority immutable Runtime fetches. They can finish while the atomic opening is in flight. The document-visibility, data-saver and execution-target guards still apply at prefetch start. The effect aborts pending requests when its eligibility changes or the component unmounts. The navigation and one-shot draft marker still depend on the committed opening result. The destination resolves the account before requesting history, then quotes and dispatches generation with the opening revision. These fetches send no history, draft or message data. All 79 active Vite HTML and JavaScript entry files and hashed assets checked were byte-identical across the packages.
+
+
+The full confirmation ran four alternating pairs of eight visits per frontend and condition against build `DqZch1BBZuGKCVwIgxX7v`. It used the original Chromium profile and Docker caps with fresh accounts and caches. The untimed reload checks ran four at a time after reply timing. All 128 visits sent, saved and settled once, with zero outstanding holds, reload duplicates, failed visits, Relay probe errors, snapshot errors, OOMs or restarts. The timing project was removed. The first-reply comparison uses the archived control for the before columns and the Vite arm of the confirmation for the after columns.
+
+| Condition | Before Vite p50 / p95 (s) | Before Next p50 / p95 (s) | After Vite p50 / p95 (s) | After Next p50 / p95 (s) | Successful n per frontend and run |
+|---|---:|---:|---:|---:|---:|
+| Immediate first reply | 3.009 / 5.824 | 3.859 / 4.342 | 2.720 / 3.375 | 3.103 / 3.408 | 32 |
+| Draft first reply | 2.496 / 2.694 | 3.243 / 3.691 | 2.487 / 2.795 | 3.178 / 3.479 | 32 |
+| Immediate usable input | 5.943 / 6.063 | 1.797 / 2.011 | 5.889 / 5.980 | 1.703 / 1.902 | 32 |
+| Draft usable input | 5.909 / 5.951 | 1.764 / 1.987 | 5.889 / 6.043 | 1.723 / 1.897 | 32 |
+
+| Next / Vite | Before estimate (95% interval) | After estimate (95% interval) | After budget |
+|---|---:|---:|---|
+| Immediate first reply p50 | 128.3% (77.0–141.0%) | 114.1% (100.5–128.8%) | Fail at ≤110% |
+| Immediate first reply p95 | 74.6% (66.2–136.6%) | 101.0% (97.5–125.8%) | Point estimate passes at ≤115% |
+| Draft first reply p50 | 129.9% (124.4–141.8%) | 127.8% (119.7–134.4%) | Fail at ≤110% |
+| Draft first reply p95 | 137.0% (125.7–140.5%) | 124.5% (118.5–132.3%) | Fail at ≤115% |
+| Immediate usable input p50 | 30.2% (28.4–31.3%) | 28.9% (28.1–31.2%) | Pass at ≤80% |
+| Draft usable input p50 | 29.9% (29.3–31.1%) | 29.3% (28.1–30.9%) | Pass at ≤80% |
+
+The intervals resample paired blocks and visits within blocks with the original 8,000-replicate bootstrap. The nearest-rank p95 at this sample size is the second-largest observation. The original immediate Vite outlier batch remains in the before statistics. Next's immediate App Router to status span fell from 1,103 to 382 ms, and submit to generation dispatch fell from 3,088 to 2,476 ms. Next's draft status-body to quote span was still 758 ms, and the draft FastAPI quote median was 381 ms versus 246 ms for Vite. **The prototype makes immediate replies faster and the Stage 2 budget still blocks chat rollout.** The final timing artifacts are in `.artifacts/stage2-first-reply/early-runtime/full/`. Reproduce with `measure.py early-runtime --fast-postcheck` and the Stage 2 summarizer.
+
+
+The selected candidate and its recovery archive passed release verification against 996 corresponding worktree files. The SHA-256 values are `50ed646d39c625998224f3fb67443984edaf72af217edddaac64cff47328d03e` for the candidate and `c5349d5e800c4285ac0499185618743f489ab3f69c679c38de94bb9336d4f9a5` for recovery. Docker Desktop built their Linux images with the packaged Dockerfiles. Both retained worker inventories were verified during packaging and the running files were checked during the Linux rehearsal.
+
+- `pnpm typecheck` and `pnpm --filter web test` passed. Vitest reported 106 files and 1,958 tests.
+- Pytest passed 81 checks in `test_cloud_parity.py`, `test_cloud_model_choices.py` and `test_cloud_cost_accounting.py`, and 13 checks in `test_online_release_relay.py`, `test_online_rollout_probe.py` and `test_online_route_groups.py`.
+- Chromium workflow checks `e2e_cloud_login.py`, `e2e_cloud_target_switch.py`, `e2e_commercial_ui.py`, `e2e_unified_entry.py` and `e2e_generation_commits.py` passed with local fixtures. The generation-commit check completed 84 cases.
+- The Linux rollout checked all 80 route-switch combinations, rejected the deliberately wrong wave and preserved history, draft and a held Next chunk through Caddy and companion-image rollback. The signed-in mock-provider check settled one saved turn exactly once. Switching accounts while navigation was held hid the original draft, restored it on return and dispatched zero additional sends. The device rehearsal upgraded the worker, reopened stored history offline and recovered the draft, outbox and held Next chunk. The results are in `.artifacts/stage2-first-reply/early-runtime/linux/`.
+
+The fixture-only history and settings screen used the same build in both arms and reconciled all 64 sends, saves and settlements. Its results are in `.artifacts/stage2-first-reply/early-runtime/trial-vs-early-runtime-startup/`. Earlier history dispatch alone provides no release case. All disposable Docker containers, networks, volumes and Stage 2 image tags were removed. The prototype adds speculative static downloads for eligible signed-in visits that never submit. Staging performance, real identity and inference integrations, and physical-device performance remain unverified.
+
+
+### 2026-12-01 · Stage 2 first-reply server-side fix
+
+The retained early-Runtime release, `DqZch1BBZuGKCVwIgxX7v`, was the control. Eight fresh synthetic accounts sent concurrently through the same loopback Linux Docker stack, 120 ms mock provider and two fixture Relay connections. Chromium 151 used the original mobile profile, 80 ms latency, 2 Mbps download and 750 kbps upload. The 64-visit origin diagnosis used the Stage 2 limits, including 0.5 CPU and 288 MiB for FastAPI. It joined ASGI request timings to CDP requests and recorded SQLite enqueue, worker start, worker finish, event-loop callback and coroutine resume. The observer recorded request overlap by route and same-owner equality without exporting identities, credentials or message content. The extra wrapper and quota probes used one pair of eight visits per frontend and condition each.
+
+#### Opening PUT
+
+In all 32 Next visits the opening PUT initialized a fresh tenant database. The browser waited for its 201 before the App Router request. The request covered tenant schema creation plus migrations, interrupted-generation recovery, the Cloud wrapper and the opening transaction. Vite's first private read initializes its tenant before its send in this fixture.
+
+| Next opening median (ms) | Immediate | Draft |
+|---|---:|---:|
+| ASGI entry to headers | 730 | 517 |
+| ASGI request-body await | 30 | 13 |
+| Auth owner resolution / eligibility | 0.9 / 0.3 | 0.8 / 0.3 |
+| Tenant schema and migrations | 284 | 154 |
+| Tenant interrupted-generation recovery | 5 | 14 |
+| Settings load before the write transaction | 60 | 60 |
+| Opening endpoint save, including settings read and connection close | 271 | 213 |
+| Memory scope resolution, including catalog version reads | 16 | 11 |
+| Intro insert / in-transaction revision snapshot | 1 / 8 | 1 / 12 |
+| Opening commit on the worker / wait to resume | 14 / 4 | 17 / 8 |
+| All 54 observed SQLite awaits, worker queue / worker wall / thread CPU | 48 / 145 / 10 | 25 / 184 / 13 |
+| All observed SQLite awaits, worker finish to coroutine resume | 307 | 216 |
+| Event-loop thread runnable and waiting for CPU, from schedstat | 244 | 90 |
+| Response construction | <1 | <1 |
+
+Row medians are independent and nested. The worker wall includes storage waits and preemption. The additional 32-visit probe measured opening catalog loads at 5/4 ms, compilation at 3/2 ms, pre-write backup at 13/8 ms and workspace sync revision publication at 5/4 ms. It saw openings at 783/444 ms. Eight concurrent openings shared FastAPI's CPU budget and used distinct tenant databases. Each opening made 16 measured connection and worker calls for the schema alone. The first real opening spent 14–17 ms at the median in SQLite commit itself. The opening receipt depends on settings, the pinned memory scope and the intro being durable together, with the revision computed in that transaction. Schema setup can run earlier or with fewer scheduler handoffs. The backup still guards the mutation and the sync revision still publishes the result before success.
+
+#### Quote
+
+| Quote median (ms) | Immediate Vite | Immediate Next | Draft Vite | Draft Next |
+|---|---:|---:|---:|---:|
+| ASGI entry to headers | 314 | 428 | 242 | 413 |
+| History resolver including connection and close | 66 | 167 | 46 | 125 |
+| History snapshot inputs inside the resolver | 23 | 106 | 17 | 96 |
+| Resolver SQLite worker CPU | 1.4 | 1.4 | 1.2 | 1.3 |
+| Resolver worker finish to coroutine resume | 44 | 86 | 32 | 40 |
+| Memory scope | 23 | 96 | 41 | 75 |
+| Scope SQLite worker CPU | 0.7 | 0.7 | 0.7 | 0.8 |
+| Scope worker finish to coroutine resume | 13 | 73 | 32 | 18 |
+| All 29 observed SQLite awaits, worker queue / worker wall | 14 / 17 | 86 / 27 | 11 / 13 | 36 / 31 |
+| All observed SQLite awaits, worker finish to coroutine resume | 187 | 219 | 161 | 155 |
+| Event-loop thread runnable and waiting for CPU | 119 | 199 | 66 | 127 |
+| Cloud cgroup throttled periods during quote | 3 | 4 | 2 | 4 |
+
+Both revision modes followed exactly the same 29 SQLite calls, including eight calls inside the snapshot and six for the existing memory pin. Vite captured the revision and Next compared the supplied opening revision to the fresh revision. In the earlier revision-mode experiment, changing that argument on Next produced no repeated quote gain. In this run the median Next quote began 1,515 ms after its own opening commit for immediate sends and 1,400 ms after for draft sends. The minimum across both conditions was 954 ms. No same-owner opening, settings or history request overlapped a quote. There were 11 same-owner readonly session-list overlaps among 16 Next quotes in each condition. Across all owners, sessions/history/settings overlaps numbered 79/40/20 on immediate Next and 65/20/12 on draft Next. Vite quotes overlapped other quotes and generations. Next's memory-scope `BEGIN IMMEDIATE` took 0.3/0.4 ms in the worker at the median, with a maximum of 3.6 ms. The measured delay was outside SQLite's lock acquisition.
+
+Each aiosqlite connection had its own worker thread and the workload recorded zero cgroup task-creation refusals. The quota-only probe at 1 CPU dropped immediate Next quote SQLite finish-to-resume from 541 to 130 ms, scope from 104 to 33 ms and event-loop runnable time from 516 to 34 ms in its pair. Draft finish-to-resume moved from 172 to 110 ms. Opening ASGI elapsed moved from 783/444 to 244/278 ms and its schema phase from 300/126 to 54/100 ms. The cgroup counters and runnable time show CPU scheduling pressure contributing to the delay. Exact callback waits varied by block. In particular, the larger 64-visit run found draft total finish-to-resume medians of 155 ms on Next and 161 ms on Vite, with Next still incurring more enqueue, worker wall and runnable wait. Across the four batches, the baseline recorded 26–45 throttled periods per batch and the 1-CPU probe recorded 3–6. The trace establishes a shared scheduling cost and rules out a still-committing opening transaction as the source of that cost. The contribution of each concurrent route to CPU demand remains unresolved.
+
+#### Paired screens
+
+Each row compares two alternating eight-visit Next blocks per arm and condition against early Runtime alone. Every recorded journey saved and settled one turn, with one provider call and zero outstanding holds. The screening harness originally treated named Next arms as legacy in its post-run prefetch assertion. The affected runs completed their timed journeys, saved evidence and tore down. Their cache-hit data verified eight Runtime hits on all draft visits in both arms. The driver now recognizes the named Next arms and records warm fetches that began before the CDP observer attached.
+
+| Change, paired first-reply p50 control → trial (s) | Immediate pair 1 / 2 | Draft pair 1 / 2 | Disposition |
+|---|---:|---:|---|
+| Run hosted schema and migrations in a single worker job | 3.387 → 3.487 / 3.895 → 3.235 | 3.471 → 3.371 / 3.521 → 3.328 | Advanced. Opening to navigation improved by 15/665 ms immediate and 126/204 ms draft. |
+| Read all revision inputs in one SQL statement | 4.181 → 3.103 / 3.130 → 3.188 | 2.870 → 2.979 / 3.237 → 2.820 | Reverted. The first-reply gain changed direction in each condition. |
+| Move the pre-write backup to a worker, preserving owner serialization | 3.485 → 3.545 / 3.839 → 3.987 | 3.579 → 3.603 / 3.501 → 3.454 | Reverted. Immediate regressed twice. |
+| Initialize the tenant during the authenticated character status request | 3.716 → 5.445 / 4.761 → 3.755 | 3.569 → 3.330 / 3.572 → 3.438 | Reverted. Immediate changed direction and first-pair input p50 rose from 2.038 to 2.284 s. |
+| Reuse settings and state from the stored-context snapshot in Cloud preparation | 4.240 → 3.624 / 4.720 → 4.583 | 3.763 → 4.137 / 4.343 → 4.544 | Reverted. Quote time fell in all four pairs, while first reply regressed in both draft pairs. |
+
+The schema-worker prototype changes only hosted initialization in `runtime/python/storage/db.py`. A single AnyIO worker opens SQLite, runs the existing DDL and ordered migrations, commits or rolls back, then closes. The existing per-owner initialization lock and database identity check remain in place. Local runtime initialization keeps its existing path. `tests/test_cloud_parity.py` instruments the worker entry point to verify initialization reuse and replacement. The test suite also covers rollback and retry on migration failure plus legacy database restore. The opening transaction, account check before history, quote fingerprint, revision validation, generation reservation, settlement and account storage boundaries are unchanged by the server prototype. The timing candidate reused all 312 packaged Web files and 284 packaged Next files byte for byte from the early-Runtime control.
+
+A second paired 64-visit run directly instrumented the schema-worker candidate and early-Runtime control. Every eight-account block initialized eight tenants. The worker change replaced 16 aiosqlite awaits with one AnyIO worker await and left 38 instrumented aiosqlite awaits in the opening. The control-to-trial ASGI opening medians were 785 → 712 and 719 → 764 ms immediate, and 803 → 660 and 799 → 570 ms draft. First-reply medians were 4.659 → 4.108 and 4.219 → 4.259 s immediate, and 4.439 → 4.033 and 3.861 → 3.970 s draft. The repeated draft opening gain supports retaining the schema change as a narrower prototype. Its first-reply gain changed direction. Revision JSON encoding and the SHA-256 call together took under 0.1 ms at the median in both opening and quote. See `schema-worker/server-phase-proof/`.
+
+The traces, per-await aggregators, screens and confirmation are in `.artifacts/stage2-first-reply/`. See `early-runtime/server-diagnosis/`, `early-runtime/server-diagnosis-complete/` and `early-runtime/server-diagnosis-1cpu/` for the original probe, the wrapper probe and the higher-quota probe. See each variant's `trial-vs-early-runtime/` and `schema-worker/full/` for the paired measurement data.
+
+
+#### Full confirmation and rollout decision
+
+The full 0.5-CPU run returned to the normal Stage 2 transport stopwatch. It completed four alternating pairs of eight accounts per frontend and condition. All 128 visits produced one quote, one provider call, one saved turn and one settlement. Reloads produced zero duplicates and the ledger had zero outstanding holds. The run recorded zero failed visits, task-creation refusals, Relay probe errors, snapshot errors, OOMs or restarts. The before columns use the prior full early-Runtime run with the same controls. Compare the Next/Vite ratio within each run because both frontends slowed between runs.
+
+| Submit to visible first reply | Early Runtime Vite p50 / p95 (s) | Early Runtime Next p50 / p95 (s) | Schema worker Vite p50 / p95 (s) | Schema worker Next p50 / p95 (s) | n per frontend and run |
+|---|---:|---:|---:|---:|---:|
+| Immediate | 2.720 / 3.375 | 3.103 / 3.408 | 3.500 / 4.352 | 4.094 / 4.996 | 32 |
+| 2.5 s drafting dwell | 2.487 / 2.795 | 3.178 / 3.479 | 3.628 / 4.354 | 4.045 / 4.978 | 32 |
+
+| Acceptance measure | Early Runtime ratio (95% interval) | Schema worker ratio (95% interval) | Verdict |
+|---|---:|---:|---|
+| Immediate first reply p50 | 114.1% (100.5–128.8%) | 117.0% (91.0–142.7%) | Fails ≤110% by 244 ms |
+| Immediate first reply p95 | 101.0% (97.5–125.8%) | 114.8% (92.0–141.9%) | Passes ≤115% by 9 ms at the point estimate |
+| Draft first reply p50 | 127.8% (119.7–134.4%) | 111.5% (96.0–128.5%) | Fails ≤110% by 54 ms |
+| Draft first reply p95 | 124.5% (118.5–132.3%) | 114.3% (96.1–129.6%) | Passes ≤115% by 29 ms at the point estimate |
+| Immediate usable input p50 | 28.9% (28.1–31.2%) | 30.8% (29.0–33.5%) | Passes ≤80% |
+| Draft usable input p50 | 29.3% (28.1–30.9%) | 29.8% (28.0–32.2%) | Passes ≤80% |
+
+The estimates use nearest-rank p95 and 8,000 bootstrap resamples of paired blocks and visits. Both p95 intervals cross their budget. The full run leaves end-to-end improvement unproven. Next's opening-to-navigation phase was 743/691 ms versus 552/523 ms in the prior run. Both frontends also took longer after generation dispatch. On the proposed build Next dispatched at 3,016/2,938 ms versus 2,496/2,527 ms for Vite. The FastAPI quote still took 542/513 ms versus 256/297 ms. Next's remaining median gap to Vite was 594/417 ms. Meeting the stated budgets with the measured Vite medians requires removing 244/54 ms, plus enough margin to make the tail reliable.
+
+The measured remainder still includes avoidable serial work. It establishes no lower bound for all designs that preserve the invariants. Keeping the present flow blocks chat rollout on this evidence. A product decision that could remove a critical-path stage is to let the destination mount an empty opening state while the authenticated PUT commits. Permit history, quote and automatic send only after both the per-account destination check and a successful opening receipt. A failed PUT or account switch would leave the original owner's draft available for retry, using the same opening session ID after an uncertain commit. That change needs an explicit pending and retry state and a rollback-safe way to confirm which route owns the handoff, since the current opening receipt also carries the proxy's route-delivery signal. The measured 691–743 ms opening-to-navigation spans give the scale of possible overlap, with no measured end-to-end gain for that design. Raising the CPU budget reduced FastAPI wait in the diagnostic and needs separate capacity and acceptance runs.
+
+
+#### Correctness and recovery
+
+- Typecheck passed. Vitest passed all 1,958 tests in 106 files on an isolated rerun with six workers and the original test timeouts. The first run, concurrent with the other checks, recorded two 5 s timeouts in `appSync.test.ts` and `deviceGenerationStorage.test.ts`.
+- Pytest passed 149 checks across hosted opening, revision, accounting, model choices, conversation history, memory and mobile generation. The three online release, rollout and route-group suites passed all 13 checks.
+- The five workflow Chromium drivers passed for Cloud login, execution target switching, commercial UI, unified entry and generation commits. The generation-commit driver passed all 84 cases.
+- Both release archives matched 996 worktree files. The candidate digest was `c6c8628131d02d63954b928dccde6730d13e12fba7b3e79d64ec8f3043831ff6` and the recovery digest was `540e58b3818b346a13f39036c177ab64e3330e5c8780dd3ff39564deca091388`. Docker Desktop rebuilt the candidate and companion Linux images with the packaged Dockerfiles.
+- Linux passed 80 route combinations, rejected the wrong wave and preserved history, draft and a held Next chunk through proxy and companion-image rollback. The signed-in rehearsal recorded one quote, one provider dispatch, one saved turn, one settlement and no outstanding holds. The held-navigation account switch hid the original draft and restored it on return with zero extra sends. The installed-worker upgrade and rollback preserved offline history, draft and outbox.
+
+Check logs are in `.artifacts/stage2-first-reply/server-checks/` and Linux evidence is in `.artifacts/stage2-first-reply/schema-worker/linux/`. The Stage 2 containers, networks, volumes and image tags were removed. The measurements apply to disposable accounts, Chromium emulation and the fixture provider on this host. Real identity and inference services, the destination host and physical devices were outside the run.
+
+### 2026-12-02 · Stage 2 tenant warm-up trial
+
+Fresh fixture accounts entered the signed-in character page before their tenant database existed. A fixture-only ASGI probe identified the request that ran schema initialization and interrupted-generation recovery under the owner lock. Chromium captured each request from before the character page loaded. The table uses the browser's submit event as zero. The initialization completion bound uses receipt of the response headers, minus the origin time between recovery completion and header emission. A negative value proves initialization had finished at least that long before submit.
+
+| Arm | Send | Requests that initialized the tenant | First request median vs submit (ms) | Initialization complete by median (range, ms) | Opening headers inside FastAPI p50 (ms) |
+|---|---|---|---:|---:|---:|
+| Vite control | Immediate | Profile 6, sessions 1, characters 1 | −1,108 | −709 (−1,038 to −636) | — |
+| Vite control | Draft | Profile 8 | −3,563 | −3,203 (−3,614 to −3,135) | — |
+| Next early Runtime | Immediate | Opening PUT 8 | +2.5 | +297 (+219 to +324) | 585 |
+| Next early Runtime | Draft | Opening PUT 8 | +2.3 | +358 (+65 to +450) | 695 |
+| Next early Runtime + warm-up | Immediate | Profile 8 | −587 | −339 (−586 to −329) | 390 |
+| Next early Runtime + warm-up | Draft | Profile 8 | −3,230 | −3,078 (−3,366 to −2,938) | 370 |
+
+All 16 same-session Vite trial visits also initialized on startup through profile. Across the four Vite blocks the trigger was GET `/api/cloud/profile` in 30 of 32 visits, GET `/api/chat/sessions` in one and GET `/api/characters` with the signed-in cookie in one. Next's status GET resolved the account without initializing the tenant. In control, every Next opening incurred schema initialization, with 244/300 ms median schema times for immediate/draft sends. The traced cold initializer completed before submit in all 16 warmed Next visits, and the opening incurred no schema initialization in those visits. The browser still waited for its opening receipt. The earlier initialization removed 195/325 ms from the median FastAPI opening in the screen. The first-reply medians moved from 3.595 to 3.464 s immediate and 3.552 to 3.395 s draft. Vite's simultaneous medians moved from 3.125 to 2.973 s immediate and 3.078 to 3.073 s draft.
+
+The trial reused the existing authenticated GET `/api/cloud/profile`. `CharacterComposer.tsx` started it at low priority when the signed-in official-character Cloud composer and both Next route groups were available, the opening capability and delivery signals were on, the page was visible and data saver was off. The server checked the expected account header against the authenticated cookie before creating the storage context or entering the owner lock. The composer discarded the response body. Submit used the existing independent atomic opening path. The first private request still runs the existing tenant schema setup and interrupted-job recovery. On account change, a request accepted before the change can finish for the original owner. A stale request carrying an old owner header with a new cookie returns 403 before touching either tenant.
+
+The batched schema worker was screened on top of the warm-up, in two alternating pairs of eight fresh Next accounts per condition and arm. All 64 tenants initialized ahead of submit. Paired first-reply medians for warm-up alone versus warm-up plus worker were 3.365 → 3.317 and 3.411 → 3.343 s immediate, and 3.561 → 3.978 and 3.113 → 3.238 s draft. The two draft blocks got faster schema execution while first reply took longer. The repeatable draft regressions ruled out the worker as an addition to warm-up. I restored the original migration and initialization code and its original test.
+
+The full confirmation compared early Runtime with early Runtime plus warm-up in one Docker Desktop session. Four rotating eight-account blocks per frontend, condition and variant balanced their position and the preceding variant. Each block used a fresh browser context per account, the same mobile viewport and network shaping, the same 120 ms mock provider and the original 0.5 CPU Cloud quota. The full run kept the normal Stage 2 stopwatch. Before confirmation Docker Desktop reported 24 vCPUs and 44.87 GiB. The three Windows host CPU samples were 14.6%, 27.0% and 22.8%. The eight `penpot-local` containers were the only other running containers. They were left running. Their Docker stats snapshot totaled about 6.8% CPU on Docker's per-core scale and 3.94 GiB memory. After confirmation the host CPU samples were 29.6%, 21.5% and 24.7%, and the same Penpot containers used about 7.6% CPU and 3.94 GiB memory.
+
+#### Full interleaved confirmation
+
+Each row has 32 visits per frontend and variant. First reply is the first painted frame after reply insertion. Ratios use the Vite sample from the same variant and session. The 95% intervals use 8,000 paired bootstraps of blocks and visits, and p95 uses nearest rank.
+
+| Variant | Send | Vite p50 / p95 (s) | Next p50 / p95 (s) | Next/Vite p50 (95% interval) | Next/Vite p95 (95% interval) | Point budget verdict |
+|---|---|---:|---:|---:|---:|---|
+| Early Runtime only | Immediate | 3.208 / 5.141 | 3.576 / 4.024 | 111.5% (76.1–123.4%) | 78.3% (74.2–118.1%) | p50 fails by 47.2 ms. p95 passes. |
+| Early Runtime only | Draft | 3.505 / 4.327 | 3.679 / 4.161 | 105.0% (91.5–116.3%) | 96.2% (87.0–114.0%) | Both pass. |
+| Early Runtime + warm-up | Immediate | 3.168 / 3.542 | 3.701 / 4.192 | 116.8% (109.4–124.2%) | 118.4% (109.3–123.0%) | p50 fails by 216.3 ms. p95 fails by 118.7 ms. |
+| Early Runtime + warm-up | Draft | 3.010 / 3.408 | 3.601 / 4.096 | 119.6% (111.7–128.6%) | 120.2% (113.8–125.3%) | p50 fails by 289.5 ms. p95 fails by 176.8 ms. |
+
+The limits are 110% for p50 and 115% for p95. Usable public input p50 was 29.4%/29.8% of Vite for the control and 29.5%/29.9% for warm-up, within the 80% limit. One immediate Vite control block had a 4.915 s median, versus 2.979–3.249 s in the other three blocks. All blocks are included. Both Vite arms used the same character entry and runtime bytes with service workers blocked. Packaging the new Next build regenerated the companion Next assets and worker manifest.
+
+Warm-up reduced the opening-to-App-Router median from 737 to 570 ms immediate and 702 to 532 ms draft. Next's first-reply medians moved in opposite directions, +124.5 ms immediate and −78.5 ms draft. The immediate trial was faster than the immediate control in only one of four paired Next blocks. Submit-to-generation dispatch improved by 74.5/99 ms at the median. FastAPI quote time was still 570/531 ms on warmed Next versus 259/215 ms on its Vite arm. On the early-Runtime control those quote times were 495/591 ms Next versus 283/276 ms Vite. The opening improved in both conditions, and the first-reply effect changed direction in the full run.
+
+All 256 visits had one quote, one provider dispatch, one saved turn and one settlement. Reload and cross-account checks passed in every block. There were zero outstanding holds, snapshot errors or Relay errors. Each block ran eight tenant schemas. The run used Chromium 151.0.7922.34 and completed from December 1 23:46 to December 2 00:02 JST.
+
+#### Proposed diff and rollout decision
+
+Retain the early Runtime fetch in `CharacterComposer.tsx`, which delivers usable input at roughly 30% of Vite's latency in this confirmation. It fetches immutable bytes after the signed-in character composer is available, with the existing Next route, visibility, Cloud target and data-saver guards. Destination account verification, the atomic opening, history-revision validation, quote binding and turn/settlement accounting use their existing paths. The warm-up and batched migrations are both reverted. The current proposal still needs at least 47.2 ms off immediate p50 at this session's 3.208 s Vite median, and the immediate p50/p95 and draft p50 intervals still cross their limits. The earlier full early-Runtime run also missed immediate p50. The gap applies to the current flow in this run. Other designs could recover more time.
+
+Keep chat rollout gated. The next product decision is whether Next may display a pending chat shell while the opening PUT commits. History, quote and automatic send would each wait for both the owner check and the opening receipt. The shell would need account-safe pending, failure and retry behavior, and route selection that still respects rollout rollback. The current measured opening-before-navigation medians of 737/702 ms indicate the available overlap, with the end-to-end gain still unmeasured.
+
+Raw timing data and scripts are under `.artifacts/stage2-first-reply/`. See `warm-tenant/screen-paired/`, `warm-tenant-worker/screen-worker/`, `warm-tenant/confirmation/` and the host snapshots alongside the confirmation. The trial used disposable accounts, local TLS, a fixed mock provider and Chromium network emulation. Real sign-in, physical devices, production traffic and the cost of speculative reads at fleet scale were outside the run.
+
+#### Correctness on the retained diff
+
+- `pnpm typecheck` passed. `pnpm --filter web test --maxWorkers=6` passed 1,958 tests in 106 files.
+- The Cloud parity, model-choice, cost-accounting, conversation, memory and mobile-generation pytest suites passed 149 checks. The online release, rollout probe and route-group suites passed 13.
+- The isolated profile GET fixture passed after correcting its SQLite row assertion. Two concurrent valid reads initialized only the signed-in account's tenant. A mismatched owner returned 403 before creating either tenant. The tenant held zero session settings, session scopes, history or generation rows, and the ledger held zero operations.
+- All five workflow Chromium scripts passed, covering Cloud login, Cloud target switching, commercial UI, unified entry and generation commits. The generation-commit report passed all 84 cases.
+- The rebuilt Linux candidate and recovery archives each matched 996 worktree files. Linux passed 80 route combinations and rejected the wrong wave. Rollback preserved authenticated history, the draft and the held Next chunk. The account-switch and first-send rehearsal recorded one quote, one provider dispatch, one saved turn, one settlement, zero holds and zero extra dispatches. The original owner recovered the draft. The device upgrade and recovery preserved offline history, draft and outbox.
+- Stage 2 Docker containers, networks, volumes and image tags were removed. Penpot remained running.
+
+Final check logs are under `.artifacts/stage2-first-reply/early-runtime/final-checks/` and `early-runtime/final-linux/`.
+
+### 2026-12-02 · Stage 2 one-shot streaming send
+
+The prototype keeps early Runtime byte prefetch on Next. It adds provisional reply deltas for both Cloud frontends and puts the direct signed-in official-character first send on a new one-shot Cloud endpoint. Vite keeps the existing opening, quote and generation request sequence. Next follow-up sends, regeneration, explicit alternative models and saved persona starts keep their existing paths.
+
+#### Contract and invariants
+
+`POST /api/chat/start/stream` takes `session_id`, `generation_id`, `text`, `max_credits` and an optional `model_id` (default `cloud-standard`). It requires the signed-in same-origin session cookie and a matching `X-Kyalulu-Owner`. A fresh first send additionally carries `character_id`. The server loads the official SFW greeting and does the eligibility, storage and spending checks before dispatch. An append carries `history_revision` instead. The server resolves and checks the stored history and fences the revision again at reservation.
+
+The first-send settings and greeting are virtual during preparation. Their revision and the message/provider snapshot are bound to the internal quote, with the spending hold tied to the owner and generation key. A successful finish commits settings, pinned scope, greeting, user message, assistant reply, generation result and sync head in one existing attached SQLite transaction. A failed or cancelled opening leaves the session data empty. Existing settlement and restart recovery reconcile credits against the durable result. A matching retry uses the existing operation and result. A conflicting payload under the same owner and generation key returns 409.
+
+Both Cloud SSE endpoints emit `meta`, `progress`, `delta`, `done` and `error`. Meta identifies the owner, session and generation. Delta carries the decoded reply text or a reset when a validation retry starts. Existing adapters supply native deltas, including the single chunk produced by buffered providers. Done follows successful commit and settlement and supplies the authoritative text and durable IDs. Failed replies clear the preview. Explicit Stop uses the existing cancel endpoint. User credits apply only to a saved successful reply. The operator retains known provider cost on failure and cancellation and retains the reserved bound when usage is uncertain. A dropped browser connection leaves the authorized job running for later status recovery.
+
+Next starts the stream and navigates together. The pending chat verifies the current account in parallel with the stream and checks all three identity fields before showing the submitted text or reply. After reload or failure, its retry button checks generation status first. A committed operation recovers through the existing chat. An ambiguous attempt reuses the same ID. A confirmed failed attempt keeps the draft and may explicitly retry with a new ID. Account changes hide the earlier owner's preview and preserve their scoped recovery record. The standard composer mounts after the committed reply.
+
+Cloud tenant initialization starts after sign-in or the first authenticated status. The existing owner lock handles overlap with a private request. Hosted schema migration and opening reservation each use one SQLite worker call. Send admission and finish count current storage using an exact worker-thread scan. The scan preserves the existing growth margins and excludes temporary and lock files. An authoritative usage cache would need coordinated invalidation across sync, restore and asset writes. Generation backups run in an owner-serialized worker after a successful commit and retain the existing 20-hour window. Legacy storage mutations retain their original backup behavior.
+
+The shared renderer handles the additive event only on Cloud. Local and paired PC retain the core API's token/reset path, and device generation retains its existing local protocol. The paced fixture provider and test accounts were local and synthetic.
+
+#### Measurement
+
+A is the archived `1ce9772` Vite fallback. B is the rebuilt Vite fallback and C is the rebuilt Next path. Both mocks ran four interleaved blocks of eight fresh accounts per arm and send condition. The conditions were immediate submit and a 2.5 s drafting dwell. Each mock therefore has 32 visits per arm and condition, with 384 visits overall. Docker Desktop held Cloud at 0.5 CPU and 288 MiB, Next at 1 CPU, Caddy and Relay at 0.25 CPU, and the same two-core cpuset. The unchanged Cloud queue admits two provider calls concurrently. The Chromium viewport, network shaping, and local mocked authentication follow Stage 2.
+
+The instant fixture emits the complete structured provider reply after 120 ms. The paced fixture waits 600 ms and delivers 300 reply pieces, 25 ms apart, followed by the structured state, finish reason and usage. Its scheduled provider span is 8.075 s per admitted call. The browser timings include queueing, which can span four waves at eight concurrent accounts. Usable input starts at the character navigation. The other metrics start at the submit event. Browser observers record the first painted own message, editable composer, first visible reply prefix, and complete text with its terminal UI state. The tables show seconds, p50 and nearest-rank p95 with 95% intervals from 8,000 paired block-and-visit bootstrap resamples.
+
+The paced run ran 00:52–01:18 JST. Host CPU samples were 24.0–26.5% before and 11.7–30.1% after. The instant run ran 01:18–01:30 JST. Host CPU samples were 10.5–18.4% before and 27.3–37.2% after. Docker Desktop reported 24 vCPUs and 44.87 GiB. The eight Penpot containers remained running. Docker snapshots and precise timestamps are saved next to each report.
+
+**Instant mock**
+
+| Send | Measure | A era Vite | B new Vite | C new Next |
+|---|---|---:|---:|---:|
+| Immediate | Usable character input | 5.894 [5.882–5.910] / 5.949 [5.930–5.950] | 5.915 [5.862–5.952] / 5.970 [5.917–5.979] | 1.764 [1.714–1.822] / 2.010 [1.838–2.037] |
+| Immediate | Visible own message | 1.192 [1.093–1.277] / 1.477 [1.441–1.492] | 1.250 [1.178–1.458] / 1.705 [1.494–1.792] | 1.062 [0.925–1.142] / 1.243 [1.095–1.243] |
+| Immediate | Editable chat | 1.177 [1.088–1.277] / 1.477 [1.441–1.477] | 1.250 [1.171–1.458] / 1.693 [1.478–1.792] | 1.891 [1.761–2.108] / 2.360 [2.188–2.440] |
+| Immediate | First visible reply token | 2.894 [2.775–3.024] / 3.261 [3.159–3.325] | 2.897 [2.676–3.173] / 3.537 [3.077–3.672] | 1.148 [1.062–1.243] / 1.541 [1.343–1.607] |
+| Immediate | Reply complete | 3.094 [2.974–3.258] / 3.477 [3.359–3.541] | 3.260 [2.977–3.572] / 3.870 [3.409–3.988] | 1.218 [1.095–1.377] / 1.858 [1.640–1.890] |
+| Draft | Usable character input | 5.894 [5.873–5.936] / 5.963 [5.928–5.980] | 5.897 [5.885–5.942] / 5.981 [5.913–5.986] | 1.784 [1.747–1.860] / 1.941 [1.859–1.947] |
+| Draft | Visible own message | 1.377 [1.179–1.412] / 1.660 [1.498–1.778] | 1.296 [1.228–1.344] / 1.678 [1.546–1.688] | 1.097 [1.008–1.242] / 1.269 [1.128–1.293] |
+| Draft | Editable chat | 1.361 [1.179–1.405] / 1.660 [1.498–1.766] | 1.292 [1.215–1.343] / 1.672 [1.530–1.678] | 1.835 [1.762–2.002] / 2.404 [2.175–2.426] |
+| Draft | First visible reply token | 3.020 [2.893–3.176] / 3.446 [3.296–3.478] | 3.067 [2.843–3.844] / 4.326 [3.355–4.460] | 1.128 [1.057–1.254] / 1.428 [1.228–1.675] |
+| Draft | Reply complete | 3.219 [3.095–3.376] / 3.645 [3.545–3.678] | 3.490 [3.161–4.194] / 4.626 [3.672–4.744] | 1.153 [1.067–1.293] / 1.903 [1.441–1.975] |
+
+
+**Paced mock under contention (eight concurrent accounts, two provider slots)**
+
+| Send | Measure | A era Vite | B new Vite | C new Next |
+|---|---|---:|---:|---:|
+| Immediate | Usable character input | 5.915 [5.903–5.947] / 6.033 [5.947–6.480] | 5.950 [5.471–5.967] / 5.995 [5.974–6.033] | 1.786 [1.622–2.072] / 2.303 [1.785–2.570] |
+| Immediate | Visible own message | 1.344 [1.243–1.659] / 2.160 [1.539–2.243] | 1.397 [1.163–1.678] / 1.825 [1.478–1.932] | 1.056 [0.883–1.285] / 1.435 [1.088–1.436] |
+| Immediate | Editable chat | 1.343 [1.243–1.652] / 2.160 [1.535–2.239] | 1.396 [1.163–1.685] / 1.810 [1.478–1.932] | 21.849 [17.628–26.086] / 34.560 [34.335–34.633] |
+| Immediate | First visible reply token | 24.249 [19.199–29.441] / 37.707 [35.689–37.807] | 15.770 [11.361–20.209] / 28.626 [28.176–28.691] | 13.585 [9.269–17.836] / 26.244 [26.151–26.301] |
+| Immediate | Reply complete | 24.465 [19.407–28.799] / 37.908 [35.922–38.024] | 23.884 [19.492–28.233] / 36.607 [36.241–36.691] | 21.398 [17.099–25.652] / 34.077 [33.901–34.199] |
+| Draft | Usable character input | 5.920 [5.905–5.942] / 5.960 [5.944–5.969] | 5.936 [5.913–5.959] / 6.023 [5.959–6.031] | 1.780 [1.734–1.823] / 1.993 [1.844–2.075] |
+| Draft | Visible own message | 1.278 [1.180–1.330] / 1.699 [1.477–1.847] | 1.278 [1.171–1.343] / 1.556 [1.477–1.576] | 1.086 [0.984–1.175] / 1.262 [1.127–1.268] |
+| Draft | Editable chat | 1.278 [1.177–1.346] / 1.699 [1.477–1.847] | 1.270 [1.171–1.340] / 1.556 [1.477–1.560] | 21.733 [17.444–26.027] / 34.450 [34.300–34.510] |
+| Draft | First visible reply token | 23.659 [19.326–27.927] / 36.328 [35.909–36.526] | 15.649 [11.332–20.029] / 28.462 [28.105–28.524] | 13.445 [9.233–17.709] / 26.233 [26.066–26.294] |
+| Draft | Reply complete | 23.877 [19.561–28.144] / 36.544 [36.109–36.742] | 23.698 [19.422–28.093] / 36.459 [36.088–36.557] | 21.265 [16.999–25.610] / 33.999 [33.849–34.077] |
+
+All 384 visits produced one generation dispatch, one stored user/assistant turn and one settlement. There were zero outstanding holds, journey errors, Relay probe errors or resource snapshot errors. A and B each sent one browser quote and one generation POST per visit. C sent zero browser quotes and one one-shot POST per visit. The separate destination account check runs in parallel with C's generation and precedes any display of its pending content. There is no initial history/settings load on the pending screen.
+
+C beat A on first-token p50 and p95 in both mocks and send conditions. Instant first-token p50 fell from 2.895/3.020 s to 1.148/1.128 s for immediate/draft. Paced first-token p50 fell from 24.249/23.659 s to 13.585/13.446 s. C's completion p50 and p95 were also lower in all four comparisons. The paced completion p50 confidence intervals allow a regression. The paced first-token p50 ratios were 56.0% (33.6–92.0%) immediate and 56.8% (33.4–90.7%) draft. B on its own showed the value of provider streaming with paced input. Its instant first-reply p50 was close to A's. The combined experiment does not estimate the impact of each backend optimization separately.
+
+The standard Next chat editor opens after the first reply commits. The own message appeared at about 1.1 s on C in both mocks, while paced editable-chat p50 rose to 21.85/21.73 s. This is the primary UX trade-off in the pending shell. The current one-shot UI uses a visible 500-credit ceiling and the server also caps the quote by the wallet and operator budget. The shared old send flow retains its existing quote-consent behavior. Actual provider delivery, interruption at production scale and long-term storage/backup performance were outside the experiment.
+
+The timing images include the complete first-send implementation. The final release adds an append-only presence guard that rejects an empty-history revision for a nonexistent conversation, plus test source updates. The timed journeys all opened new conversations; their first-send code is the same. The existing control-store hold and tenant reservation are separately durable. Recovery retains the operator bound on an uncertain crash between them, with zero user charge. A crash in that gap can leave a draft whose original ID has no tenant status and whose retry receives a conflict. The prototype preserves the draft in that case.
+
+Timing data, bootstrap summaries and rerun scripts are under `.artifacts/stage2-first-reply/one-shot/`. The source comparison and Linux evidence for the final diff are under `.artifacts/stage2-first-reply/one-shot-final/`.
+
+#### Correctness and recovery
+
+- `pnpm typecheck` passed. Full Web Vitest passed 1,961 tests in 107 files, including the new delta, reset, owner switch and retry tests.
+- Cloud parity, model, accounting, conversation, memory and mobile-generation pytest passed 149 tests. Online release and rollout pytest passed 13. The one-shot suite passed four cases covering account mismatch, concurrent and terminal replay, revision conflict, missing conversations, cap and storage rejection, live preview, provider failure and explicit cancellation.
+- The workflow browser checks passed for Cloud login, Cloud target switch, commercial UI, unified entry, generation commits (84 cases), device generation lock, device target switching and paired PC via Relay (20 checks). The fixtures used local endpoints and mocked generation. The device target-switch evidence retains a hash of the fixture message.
+- Both final archives passed corresponding-source verification against 999 worktree files. The candidate digest was `7dfceebd24b3efdebfa303f33d467fa337cab471865cadf46e5f527c23dd4bff`. The recovery digest was `176c5496ac86436b84b384ff5d1ccc8116da8a5254ee4a1a37f0a3f3120de523`.
+- Linux passed 80 route combinations, rejected the wrong wave and preserved history, drafts and a held Next chunk through proxy and recovery-image rollback. The paced account-switch test held both App Router responses, exchanged the fixture session cookies, and verified no cross-account pending text, reply or generation status. Each original owner recovered the reply using status after switching back. The two visits produced two provider calls, two turns, two settlements, zero extra send POSTs and zero holds. The installed worker upgrade and recovery preserved offline history, draft and outbox.
+- Cleanup found zero Stage 2 containers, images, networks or volumes. All eight Penpot containers remained running.
+
+### 2026-12-02 · Stage 2 streaming follow-up
+
+The earlier eight-account paced run remains above as the **contention scenario**. Its two-slot provider queue could put an account in the fourth wave. The run below measures a first send with a provider slot available.
+
+A is the unchanged `1ce9772` Vite fallback. B and C use the final follow-up Cloud build. B serves its Vite fallback and C serves its Next routes. Each arm used eight interleaved two-account blocks per send condition, for 16 visits per arm and condition and 96 fresh-account visits overall. The visits used the same Chromium settings, network shaping, TLS proxy and fresh profile fixtures as the earlier Stage 2 run. The two-account cap applies to the whole block, including provider execution. The Cloud quota was 0.5 CPU and 288 MiB. Next had 1 CPU, Caddy and Relay each had 0.25, and the stack used the same two-core cpuset. The mock waited 600 ms after admission, then emitted 300 reply pieces 25 ms apart, followed by state and usage. The scheduled generation took 8.075 s before runtime and transport overhead.
+
+All latency cells are seconds and give p50 and nearest-rank p95, each followed by a 95% interval from 8,000 paired block-and-visit bootstrap resamples. With 16 visits per arm and condition, the p95 is the sample maximum. The observable is the first paint of an editable textarea, including the verified pending editor on C. The own message, visible reply and terminal reply measurements use the same submit event and two-animation-frame observation. The character-input row starts at page navigation.
+
+The confirmation ran 01:55–02:19 JST in Chromium 151.0.7922.34. Docker Desktop reported 24 vCPUs and 44.87 GiB. Sampled host CPU was 10.9–12.4% before and 12.0–12.6% after. All eight Penpot containers remained running. Queue instrumentation saw at most one slot in use at arrival and a maximum admission wait of 0.059 ms. Every visit produced one dispatch, one saved turn and one settlement. There were no outstanding holds, journey errors, Relay errors or snapshot errors.
+
+| Send | Measure | A archived Vite | B new Vite | C new Next |
+|---|---|---:|---:|---:|
+| Immediate | Usable character input | 5.362 [5.314–5.393] / 5.408 [5.376–5.408] | 5.353 [5.292–5.375] / 5.420 [5.374–5.420] | 1.587 [1.577–1.621] / 1.679 [1.620–1.679] |
+| Immediate | Visible own message | 0.574 [0.563–0.597] / 0.628 [0.580–0.628] | 0.564 [0.556–0.595] / 0.630 [0.580–0.630] | 0.529 [0.513–0.531] / 0.563 [0.531–0.563] |
+| Immediate | Editable chat | 0.573 [0.548–0.597] / 0.613 [0.580–0.613] | 0.561 [0.549–0.581] / 0.616 [0.569–0.616] | 0.530 [0.513–0.531] / 0.563 [0.531–0.563] |
+| Immediate | First visible reply token | 9.255 [9.212–9.312] / 9.378 [9.310–9.378] | 1.511 [1.495–1.529] / 1.546 [1.528–1.546] | 0.763 [0.754–0.781] / 0.798 [0.780–0.798] |
+| Immediate | Reply complete | 9.477 [9.429–9.528] / 9.577 [9.527–9.577] | 9.521 [9.477–9.629] / 9.946 [9.595–9.946] | 8.594 [8.537–8.613] / 8.713 [8.629–8.713] |
+| Draft | Usable character input | 5.350 [5.333–5.370] / 5.407 [5.370–5.407] | 5.362 [5.345–5.395] / 5.407 [5.380–5.407] | 1.596 [1.569–1.627] / 1.678 [1.631–1.678] |
+| Draft | Visible own message | 0.552 [0.546–0.580] / 0.596 [0.568–0.596] | 0.571 [0.539–0.600] / 0.618 [0.583–0.618] | 0.530 [0.529–0.545] / 0.547 [0.544–0.547] |
+| Draft | Editable chat | 0.551 [0.538–0.571] / 0.585 [0.568–0.585] | 0.571 [0.533–0.594] / 0.618 [0.583–0.618] | 0.530 [0.529–0.545] / 0.547 [0.544–0.547] |
+| Draft | First visible reply token | 9.278 [9.254–9.328] / 9.346 [9.327–9.346] | 1.514 [1.480–1.544] / 1.563 [1.532–1.563] | 0.755 [0.745–0.779] / 0.797 [0.777–0.797] |
+| Draft | Reply complete | 9.495 [9.463–9.536] / 9.562 [9.544–9.562] | 9.544 [9.486–9.579] / 9.646 [9.595–9.646] | 8.578 [8.514–8.596] / 8.727 [8.596–8.727] |
+
+Next reduced first-token p50 by 91.8% immediate and 91.9% after drafting relative to the archived Vite. Its p95 was under 0.8 s in both conditions. Reply-complete p50 improved by 9.3% and 9.7%. The editable Next composer was available at 0.530 s p50 in both conditions, with p95 0.563 s immediate and 0.547 s after drafting. The paired 95% intervals for the editable p50 ratios over A were 87.0–96.7% and 92.6–99.3%. The prior 21.85/21.73 s editable medians include the eight-account contention scenario and the old editor's wait for terminal commit.
+
+#### First delta through FastAPI, Caddy and Chromium
+
+The table gives p50 / p95 in milliseconds. A sends the whole reply in `done` and has no app-level first delta. The ASGI probe timestamps the first delta passed to the server transport relative to request entry. A Chromium fetch clone timestamps the incoming SSE frame after Caddy, and a DOM observer with two animation frames records the first visible reply. The transport and browser overhead is the browser's fetch-to-delta elapsed time minus the FastAPI POST-to-delta elapsed time for the same request. This includes both network directions, Caddy and browser receipt processing.
+
+| Send | Arm | FastAPI POST→delta | Provider first piece→delta | Submit→browser SSE delta | Submit→paint | Transport and browser overhead | Receipt→paint | Delta→done at browser |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Immediate | A | — | — | — | — | — | — | — |
+| Immediate | B | 683.0 / 707.7 | 0.2 / 0.4 | 1493.1 / 1526.9 | 1511.0 / 1546.0 | 9.1 / 20.2 | 20.0 / 35.0 | 7806.2 / 8193.2 |
+| Immediate | C | 728.3 / 759.0 | 0.2 / 0.3 | 738.8 / 766.8 | 763.0 / 798.0 | 12.5 / 17.9 | 26.8 / 32.9 | 7814.1 / 7940.6 |
+| Draft | A | — | — | — | — | — | — | — |
+| Draft | B | 679.2 / 737.7 | 0.2 / 0.3 | 1494.2 / 1541.4 | 1513.5 / 1563.0 | 6.2 / 22.8 | 24.4 / 34.9 | 7817.7 / 7907.5 |
+| Draft | C | 716.6 / 758.7 | 0.2 / 1.3 | 728.1 / 765.5 | 755.0 / 797.0 | 11.7 / 41.3 | 24.8 / 34.1 | 7806.3 / 7943.0 |
+
+All 96 SSE responses arrived without a `Content-Encoding` header. In the 64 streaming visits, the browser received the first delta at least 7.727 s before `done`, with at most 41.3 ms of combined transport and browser overhead. That bounds any Caddy buffering in this fixture well below the provider delivery interval for the full reply. The probe and result files record timings, status and counts without draft or reply text.
+
+
+#### Follow-up changes and verification
+
+- `apps/online/app/chats/OpeningPanel.tsx` exposes an editable follow-up textarea after the destination account check. Send remains disabled throughout the pending view. The first message and reply still require valid stream identity for a live send. Input is stored independently of the first message, so the regular composer loads the follow-up draft without merging in the first message again.
+- `apps/online/app/_runtime/cloudOpening.ts` reads and writes that draft only for a verified current account and attempt. Account switch hides the pending editor and its contents. The original owner can read the draft again after a fresh account check. `apps/web/src/lib/chatRecovery.ts` preserves the draft and atomically replaces only the pending ID when an explicit retry has proof the original attempt reached a safe terminal outcome.
+- `runtime/python/cloud/generation.py` and `runtime/python/cloud/store.py` persist a dispatch gate when holding funds for a new one-shot opening. They open the gate after storing the tenant receipt and before launching generation. On restart a still-closed gate proves zero provider liability. Recovery releases the funds and records a zero-charge failure. The previous key remains fenced. Rows without the new gate and crashes after dispatch is allowed retain the conservative accounting path.
+- `runtime/python/cloud/app.py` returns `reservation_released: true` on authenticated generation status only when the owner has a failed, released pre-dispatch reservation and a second check finds no tenant receipt. An explicit retry then rotates the old key. An unknown outcome continues to reuse the same key. The status payload contains no first-message or draft data.
+- `apps/web/src/lib/cloudOpening.test.ts` covers draft edits before admission, stale edits after account switch, handoff after completion and key rotation only on server confirmation. `tests/test_cloud_one_shot.py` seeds the exact partially committed state, verifies absence of a hint while the hold is pending, tests startup recovery and proves the fresh request produces one saved turn and one user charge. Replay with the fresh key returns the same result. The old key stays rejected.
+- `pnpm typecheck`, all 1,963 Vitest tests in 107 files, and 257 pytest cases passed. Pytest included the one-shot, Cloud parity, model, cost accounting and cost review, conversation, memory, mobile generation, release, rollout and route-group suites.
+- The eight local workflow browser scripts passed for Cloud login, Cloud target switch, commercial UI, unified entry, generation commits (84), device generation lock, device target switch (two), and paired-PC Relay (20).
+- The rebuilt candidate and recovery archives each matched 999 worktree files. The archived baseline and final Next images were rebuilt from their packages. The Cloud dependency registry was temporarily unreachable for the final build, so the candidate and recovery used the rebuilt baseline dependency layer with matching pinned requirements and all runtime and web files replaced from each verified package. The Linux harness checked the staged source and runtime bytes.
+- Linux passed 80 route combinations, rejected the wrong wave and preserved history, drafts and a held Next chunk through proxy and companion-image rollback. The offline worker upgrade and recovery preserved history, the draft and the outbox. The paced Next account-switch rehearsal typed into the verified editor with Send disabled, switched to the other owner during the stream, and proved neither draft nor stream content was exposed. On return the original reply was recovered through its status with the follow-up text present in the regular composer. The two visits produced two provider calls, two saved turns, two settlements and no extra sends or holds.
+
+A crash after the dispatch gate opens can still require operator review, even if it occurred before an upstream request was actually sent. The gate proves only the earlier interval. The account-switch test and the timing run used local fixture providers and Caddy. Provider pacing and intermediary behaviour on a live deployment remain outside this measurement.
+
+
+The candidate archive was `53cd71660fa5aa88c872c52d921176d7e0a0439207586f8ce1893706e9ec5fda` and the recovery archive was `4ef6a1d94f069b263d8cfd1dcf3b324bd361e0a9933ea892c5e5a944d484fa31`. The build, host, timing and correctness evidence is in `.artifacts/stage2-first-reply/stream-followup/`. Cleanup verified that no Stage 2 containers, networks, volumes or image tags remained. All eight Penpot containers remained up.
+
+### 2026-12-02 · Cloud generation concurrency
+
+`KYALULU_CLOUD_GENERATION_CONCURRENCY` sets 1–64 active generations and defaults to 2. `KYALULU_CLOUD_GENERATION_QUEUE_MAX` sets 0–128 additional waiting sends and defaults to 32. The same validation applies to directly constructed Cloud settings and environment overrides. The existing Pro/normal weighted order and FIFO within each tier remain in use. Cloud now reserves a queue position before a financial or tenant reservation and before the HTTP response starts. A full queue returns HTTP 429 `generation_queue_full`. Overflow leaves no hold, generation row or conversation. A retry with the same key is eligible once capacity returns. The slot is released on pre-start errors or when the job finishes. The deployment examples document the settings without changing the rollout or worker count.
+
+#### Local load test
+
+Each row is one simultaneous burst of distinct authenticated fixture accounts creating their first conversation through the real HTTPS Caddy and Cloud stack. The load client parses SSE over loopback. First delta and completion are observed at the client and start at POST dispatch. They exclude browser route work. Timing quantiles use successful sends and nearest-rank p95. Each row gives its account denominator. Cloud queue admission and the first provider dispatch were measured inside FastAPI. The mock replaces only the provider transport, authorizes only fixture destinations, and generates fixed data. It has three profiles.
+
+- Instant emits the complete structured reply after 120 ms.
+- Paced waits 600 ms and emits 300 pieces spaced by 25 ms. The programmed provider duration is 8.075 s.
+- Long waits 2.25 s and emits 600 pieces spaced by 35 ms. The programmed provider duration is 23.215 s.
+
+The 288 MiB profile uses 0.5 Cloud CPU and the original two-core cpuset with Next, Relay and Caddy up. The one-vCPU approximation pins all four services to one core and divides CPU quotas into 0.60 Cloud, 0.20 Next, 0.10 Caddy and 0.10 Relay. Their respective no-swap memory caps are 352, 240, 96 and 96 MiB, leaving 240 MiB of a 1 GiB envelope for the host. The Linux VM and host OS were outside this budget. The four caps constrain the sum, and peak totals below sum each service's own high-water mark, an upper bound on the actual combined peak. Next served a document through Caddy and Relay answered WebSocket pings during sends. This exercises co-residency and a connected Relay, with no independent production-like traffic against Next or Relay.
+
+The Cloud RSS column is the Uvicorn process high-water RSS. The CPU column is Cloud cgroup CPU-time over the configured quota, followed by the fraction of periods throttled. Event-loop lag samples use a 50 ms loop timer. SQLite finish time includes the attached commit helper and scheduling. AnyIO queued is aggregate over the sampled timer points. Exactly-once verification compares every successful response to the durable generation IDs and turn, one transactionally recorded credit charge and one provider cost. It checks that 429 requests have no records or holds and that all remaining sends have an uncharged terminal or empty state.
+
+All eight Penpot containers were left running. Docker Desktop reported 24 vCPUs and 44.87 GiB of available VM memory. Host CPU samples were 22.6–41.5% before the Cloud matrix, 10.6–14.2% before the VPS matrix and 16.1–23.5% after the VPS matrix. Some Cloud instant cases overlapped with pytest. These were fresh, sequential stack runs, so compare settings at the same load within a profile. The p95 of eight accounts is the slowest account in that burst.
+
+The primary harness inherited a 64-task Cloud limit from its diagnostic overlay. The packaged Compose setting caps Cloud at 128 tasks. The separate one-vCPU retest below repeats the four heaviest bursts with the packaged task cap. The error columns show the count over all attempts, and their timing quantiles cover successful requests. The peak task count is the cgroup count and can include the sampler process. The AnyIO column is the maximum number waiting observed in the loop samples.
+
+##### Cloud 0.5 vCPU and 288 MiB, 64-task diagnostic cap
+
+| Mock | Slots / wait cap / accounts | First delta s p50/p95 | Complete s p50/p95 | Queue s p50/p95 | HTTP 429 / other errors | Peak Cloud RSS MiB | Cloud CPU % quota / throttled periods % | Loop lag ms p95/max | SQLite finish ms p50/p95 | Tasks / AnyIO queued max | Verified turns / holds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| instant | 2 / 32 / 8 | 1.07/1.57 | 1.23/1.76 | 0.58/0.95 | 0/8 · 0/8 | 82 | 43 / 5 | 60/115 | 142/288 | 21 / 0 | 8 / 0 |
+| instant | 4 / 32 / 8 | 1.05/1.48 | 1.43/1.88 | 0.16/0.73 | 0/8 · 0/8 | 82 | 44 / 10 | 150/431 | 310/516 | 23 / 0 | 8 / 0 |
+| instant | 8 / 32 / 8 | 1.82/1.95 | 2.35/2.83 | 0.00/0.00 | 0/8 · 0/8 | 84 | 30 / 3 | 334/399 | 511/976 | 26 / 0 | 8 / 0 |
+| instant | 16 / 32 / 16 | 1.52/1.65 | 2.41/3.13 | 0.00/0.00 | 0/16 · 0/16 | 89 | 47 / 6 | 266/304 | 680/1593 | 34 / 0 | 16 / 0 |
+| instant | 32 / 32 / 32 | 4.86/6.23 | 6.57/8.31 | 0.00/0.00 | 0/32 · 0/32 | 97 | 32 / 9 | 1305/1335 | 1636/2099 | 49 / 0 | 32 / 0 |
+| instant | 32 / 32 / 48 | 3.39/7.13 | 6.78/8.45 | 0.00/1.15 | 0/48 · 0/48 | 95 | 48 / 12 | 633/1099 | 1481/2842 | 40 / 0 | 48 / 0 |
+| instant | 64 / 32 / 64 | 4.18/11.02 | 8.36/12.12 | 0.00/0.00 | 0/64 · 0/64 | 102 | 44 / 9 | 697/1616 | 1602/4004 | 52 / 0 | 64 / 0 |
+| paced | 2 / 32 / 8 | 13.24/25.72 | 20.91/33.39 | 12.34/24.68 | 0/8 · 0/8 | 81 | 10 / 1 | 1/41 | 44/57 | 16 / 0 | 8 / 0 |
+| paced | 4 / 32 / 8 | 5.10/9.43 | 12.80/17.10 | 4.09/8.40 | 0/8 · 0/8 | 82 | 13 / 1 | 1/78 | 49/117 | 18 / 0 | 8 / 0 |
+| paced | 8 / 32 / 8 | 1.08/1.18 | 8.91/9.18 | 0.00/0.00 | 0/8 · 0/8 | 82 | 21 / 2 | 9/41 | 94/168 | 22 / 0 | 8 / 0 |
+| paced | 8 / 32 / 16 | 5.43/10.22 | 13.30/17.85 | 4.03/8.63 | 0/16 · 0/16 | 87 | 22 / 3 | 1/106 | 52/390 | 31 / 0 | 16 / 0 |
+| paced | 16 / 32 / 16 | 1.49/1.70 | 9.68/9.98 | 0.00/0.00 | 0/16 · 0/16 | 88 | 33 / 3 | 22/292 | 282/612 | 28 / 0 | 16 / 0 |
+| paced | 16 / 32 / 32 | 6.21/11.31 | 14.45/19.25 | 4.14/8.81 | 0/32 · 0/32 | 94 | 33 / 4 | 47/147 | 154/636 | 41 / 0 | 32 / 0 |
+| paced | 32 / 32 / 32 | 2.27/2.65 | 11.04/12.15 | 0.00/0.00 | 0/32 · 0/32 | 91 | 47 / 6 | 95/285 | 294/1062 | 28 / 0 | 32 / 0 |
+| paced | 32 / 32 / 48 | 2.89/12.10 | 12.20/20.79 | 0.00/8.65 | 0/48 · 0/48 | 94 | 43 / 8 | 72/321 | 378/1387 | 32 / 0 | 48 / 0 |
+| paced | 64 / 32 / 64 | 3.39/4.46 | 14.15/16.60 | 0.00/0.00 | 0/64 · 0/64 | 106 | 64 / 15 | 148/1119 | 524/1615 | 43 / 0 | 64 / 0 |
+| paced | 8 / 8 / 20 | 5.54/10.12 | 13.35/17.83 | 4.09/8.51 | 4/20 · 0/20 | 88 | 22 / 3 | 1/94 | 67/338 | 33 / 0 | 16 / 0 |
+| long | 8 / 8 / 16 | 14.71/26.94 | 36.15/49.26 | 11.72/23.82 | 0/16 · 0/16 | 85 | 17 / 1 | 1/318 | 132/462 | 26 / 0 | 16 / 0 |
+
+The 18 bursts produced 448 saved and settled sends out of 452 attempts, with four deliberate 429 responses and zero other errors. Peak Cloud-process RSS was 106 MiB. The sum of all four containers' separate peak readings was at most 262.46 MiB.
+
+##### One-vCPU stack approximation, 64-task diagnostic cap
+
+| Mock | Slots / wait cap / accounts | First delta s p50/p95 | Complete s p50/p95 | Queue s p50/p95 | HTTP 429 / other errors | Peak Cloud RSS MiB | Cloud CPU % quota / throttled periods % | Loop lag ms p95/max | SQLite finish ms p50/p95 | Tasks / AnyIO queued max | Verified turns / holds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| instant | 2 / 32 / 8 | 0.90/1.22 | 0.97/1.29 | 0.54/0.75 | 0/8 · 0/8 | 83 | 41 / 0 | 51/70 | 56/386 | 22 / 0 | 8 / 0 |
+| instant | 4 / 32 / 8 | 0.63/0.87 | 0.79/1.08 | 0.14/0.37 | 0/8 · 0/8 | 82 | 47 / 0 | 113/113 | 138/244 | 21 / 0 | 8 / 0 |
+| instant | 8 / 32 / 8 | 0.54/0.68 | 0.80/1.14 | 0.00/0.00 | 0/8 · 0/8 | 84 | 45 / 7 | 95/95 | 155/529 | 25 / 0 | 8 / 0 |
+| instant | 16 / 32 / 16 | 0.94/1.02 | 1.68/2.06 | 0.00/0.00 | 0/16 · 0/16 | 88 | 44 / 0 | 180/213 | 404/1181 | 30 / 0 | 16 / 0 |
+| instant | 32 / 32 / 32 | 1.70/2.41 | 3.57/4.11 | 0.00/0.00 | 0/32 · 0/32 | 99 | 40 / 4 | 390/780 | 806/1870 | 49 / 0 | 32 / 0 |
+| instant | 32 / 32 / 48 | 2.19/2.96 | 4.01/4.43 | 0.00/0.36 | 0/48 · 14/48 | 108 | 43 / 8 | 550/599 | 820/1850 | 64 / 1 | 34 / 0 |
+| instant | 64 / 32 / 64 | 2.78/5.45 | 4.89/6.07 | 0.00/0.00 | 0/64 · 26/64 | 109 | 36 / 6 | 551/818 | 1188/1379 | 64 / 2 | 38 / 0 |
+| paced | 2 / 32 / 8 | 13.23/25.74 | 20.91/33.42 | 12.36/24.66 | 0/8 · 0/8 | 83 | 8 / 1 | 1/98 | 39/61 | 19 / 0 | 8 / 0 |
+| paced | 4 / 32 / 8 | 5.08/9.35 | 12.74/17.04 | 4.09/8.36 | 0/8 · 0/8 | 82 | 10 / 1 | 1/79 | 54/81 | 20 / 0 | 8 / 0 |
+| paced | 8 / 32 / 8 | 1.03/1.12 | 8.90/9.21 | 0.00/0.00 | 0/8 · 0/8 | 83 | 15 / 0 | 8/107 | 127/385 | 23 / 0 | 8 / 0 |
+| paced | 8 / 32 / 16 | 5.36/9.97 | 13.16/17.88 | 4.05/8.73 | 0/16 · 0/16 | 90 | 16 / 1 | 1/139 | 56/400 | 35 / 0 | 16 / 0 |
+| paced | 16 / 32 / 16 | 1.48/1.53 | 9.50/10.01 | 0.00/0.00 | 0/16 · 0/16 | 90 | 24 / 1 | 12/207 | 263/908 | 31 / 0 | 16 / 0 |
+| paced | 16 / 32 / 32 | 6.12/12.01 | 14.78/19.86 | 4.17/9.91 | 0/32 · 0/32 | 99 | 26 / 2 | 22/249 | 115/1075 | 53 / 0 | 32 / 0 |
+| paced | 32 / 32 / 32 | 1.86/2.29 | 10.51/11.65 | 0.00/0.00 | 0/32 · 0/32 | 99 | 36 / 2 | 73/219 | 309/1659 | 48 / 0 | 32 / 0 |
+| paced | 32 / 32 / 48 | 2.88/12.37 | 12.44/20.98 | 0.00/8.91 | 0/48 · 0/48 | 96 | 32 / 2 | 57/406 | 505/895 | 36 / 0 | 48 / 0 |
+| paced | 64 / 32 / 64 | 3.19/4.53 | 15.46/17.48 | 0.00/0.00 | 0/64 · 0/64 | 103 | 48 / 3 | 153/1491 | 595/2039 | 37 / 0 | 64 / 0 |
+| paced | 8 / 8 / 20 | 5.44/10.04 | 13.19/17.84 | 4.04/8.74 | 4/20 · 0/20 | 93 | 18 / 3 | 1/170 | 76/210 | 42 / 0 | 16 / 0 |
+| long | 8 / 8 / 16 | 14.51/26.86 | 36.01/48.23 | 11.66/23.80 | 0/16 · 0/16 | 85 | 14 / 0 | 1/97 | 81/225 | 24 / 0 | 16 / 0 |
+
+The 18 bursts produced 408 saved and settled sends out of 452 attempts. Four returned the intended 429. Forty returned 503 in two instant cases at the diagnostic task ceiling, with zero charges or outstanding holds. Peak Cloud-process RSS was 109 MiB. The sum of the separate container peak readings was at most 274.13 MiB.
+
+##### One-vCPU stack approximation, 128-task cap retest
+
+| Mock | Slots / wait cap / accounts | First delta s p50/p95 | Complete s p50/p95 | Queue s p50/p95 | HTTP 429 / other errors | Peak Cloud RSS MiB | Cloud CPU % quota / throttled periods % | Loop lag ms p95/max | SQLite finish ms p50/p95 | Tasks / AnyIO queued max | Verified turns / holds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| instant | 32 / 32 / 48 | 2.56/4.86 | 6.28/7.23 | 0.00/1.65 | 0/48 · 0/48 | 112 | 34 / 5 | 543/1352 | 1349/2939 | 77 / 8 | 48 / 0 |
+| instant | 64 / 32 / 64 | 3.70/5.61 | 7.41/8.13 | 0.00/0.00 | 0/64 · 0/64 | 120 | 38 / 9 | 901/1209 | 1750/2131 | 98 / 13 | 64 / 0 |
+| paced | 32 / 32 / 48 | 2.59/11.95 | 12.05/20.63 | 0.00/8.76 | 0/48 · 0/48 | 99 | 32 / 2 | 66/511 | 461/1358 | 40 / 0 | 48 / 0 |
+| paced | 64 / 32 / 64 | 3.54/4.15 | 13.30/15.34 | 0.00/0.00 | 0/64 · 0/64 | 125 | 51 / 6 | 173/912 | 1043/2334 | 94 / 16 | 64 / 0 |
+
+All 224 sends in the four retest bursts saved and settled exactly once. Docker recorded zero task creation rejections. Increasing the diagnostic limit to the packaged value eliminated the 503s in the repeat. The larger bursts still encounter queueing or significant latency at zero queue wait. No OOMs occurred in either profile.
+
+#### What limits throughput
+
+Owner locks serialize a tenant's admission, writes and live generation, and the control store also rejects a second pending operation for that owner. Different owners can stream at the same time. Admission binds the quoted upper bound in a control-store `BEGIN IMMEDIATE` transaction and removes reserved operator funds from the available balance. Settlement releases the hold transactionally. A four-owner test with funds for two holds admitted exactly two and released both without overcommitting the budget. Across the bursts the verifier saw no duplicate bills, unexpected charges or outstanding holds. The mocks supplied known usage and did not model a provider invoice incident. The existing budget, rate, eligibility, identity and quota gates still apply.
+
+Different tenants have separate SQLite files, but control-store budget writes, settlement and the attached workspace revision update share one writer. With the instant mock on the 288 MiB profile, zero queue wait at 32 simultaneous sends coexisted with 6.23 s first-delta p95, 8.31 s completion p95, 2.10 s attached-finish p95 and 1.31 s event-loop lag p95. Control `BEGIN IMMEDIATE` waits as high as 1.13 s and 1.43 s appeared on the 64-slot paced cases. These are measured stall and serialization points. The probes measure the attached transaction and event-loop stalls in aggregate. The individual contribution of cold tenant initialization, prompt assembly and cgroup scheduling remains unresolved. A transaction rewrite or more worker threads was unnecessary for the recommended range, so neither changed.
+
+Cloud uses aiosqlite's thread per connection, AnyIO workers for tenant initialization, opening writes, storage scans and backups, and the default asyncio executor around the shielded attached-write helper. Only the 64-task-ceiling stress cases showed HTTP 503 task-cap failures. At those limits the instant 48- and 64-account bursts recorded exactly 14 and 26 task creation rejections, respectively, with the same counts of HTTP 503 and no OOM. In the 128-task retest, AnyIO queued up to 13 callers for 64 instant sends and 16 for 64 paced sends. The 64-slot paced retest reached 94 tasks, 125 MiB of Cloud RSS, and a 4.15 s first-delta p95 with zero generation queue wait. An AnyIO queue counter does not measure aiosqlite's or the default executor's queues. The tested low-load runs showed no evidence that increasing the AnyIO limit would improve admission.
+
+The OpenRouter and OpenAI-compatible adapters create HTTPX clients around calls. There is no shared provider connection pool acting as a lower global cap. Default HTTPX timeouts are 10 s to connect and 120 s for the other phases, including the per-read idle timeout. Time spent queued before invoking the provider does not consume that timeout. The fixture does not measure upstream key/account request limits, connection costs, retry storms, slow-network limits or 429 billing behaviour.
+
+Every queued send retains its prepared prompt, state and quote. In-flight jobs also retain SSE update events for replay until terminal cleanup. Memory was below the fixture caps even at 64 short-context sends, while latency increased substantially. Large stored contexts, attachments, long streams, slow clients, repeated bursts, backup overlap and concurrent production-like Next or Relay work can change memory and latency. The data supports an initial operating point. Sustained capacity remains unmeasured.
+
+Keep a single Uvicorn worker. The lifespan process-lock on the data directory fences other processes. Owner locks, queue and fairness cursor, live progress and SSE buffers, task pointers for cancellation, and tenant initialization and backup tracking are process-local. Removing that lock or assigning more workers would require coordinated admission and cancellation, durable or shared work state, and a different write-concurrency design.
+
+#### Proposed settings and Linux rehearsal
+
+Start with **8 active / 8 waiting** on the current ~1 GiB VPS, with one Uvicorn worker. The paced eight-account first-delta p95 went from 25.72 s at two slots to 1.18 s at eight with the 288 MiB Cloud limit, and from 25.74 s to 1.12 s on the one-vCPU profile. One more wave raises paced queue p95 to about 8.6 s. The long mock puts queue p95 at 24.02 s with that one extra wave. The capped queue avoids deeper waits. On the one-vCPU profile 16 active paced sends remained usable, with 1.53 s first delta and 10.01 s complete at p95, while 32 and 64 active sends showed increasing tail latency even with no queue. Instant sends showed the same high-load contention when replies completed together. Starting at eight leaves room for unmeasured co-tenant load and provider constraints. On a larger CPU host, evaluate 16 active and 8–16 waiting against real context sizes, Relay load and upstream limits before considering 32. A shared SQLite writer still limits write throughput.
+
+The packaged Linux rehearsal exercised 8 active / 8 waiting with the 128-task cap.
+
+| Mock | Slots / wait cap / accounts | First delta s p50/p95 | Complete s p50/p95 | Queue s p50/p95 | HTTP 429 / other errors | Peak Cloud RSS MiB | Cloud CPU % quota / throttled periods % | Loop lag ms p95/max | SQLite finish ms p50/p95 | Tasks / AnyIO queued max | Verified turns / holds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| paced | 8 / 8 / 8 | 1.00/1.05 | 8.87/9.13 | 0.00/0.00 | 0/8 · 0/8 | 83 | 15 / 0 | 4/160 | 185/295 | 23 / 0 | 8 / 0 |
+| paced | 8 / 8 / 16 | 5.31/9.87 | 13.10/17.59 | 4.03/8.56 | 0/16 · 0/16 | 87 | 16 / 1 | 1/127 | 54/228 | 30 / 0 | 16 / 0 |
+| paced | 8 / 8 / 18 | 5.29/9.76 | 12.98/17.48 | 4.03/8.35 | 2/18 · 0/18 | 85 | 16 / 0 | 2/192 | 62/202 | 27 / 0 | 16 / 0 |
+| long | 8 / 8 / 16 | 14.66/26.90 | 36.11/48.26 | 11.77/24.02 | 0/16 · 0/16 | 87 | 13 / 1 | 1/156 | 63/131 | 32 / 0 | 16 / 0 |
+
+Of 58 attempts, 56 saved and settled exactly once and two overflowed cleanly. In each of the four bursts, replay of a completed key returned the same assistant receipt with no additional provider call. Relay responded during generation. The sum of separate container memory peaks in these four runs was at most 256.07 MiB. These results use deterministic mocked provider costs.
+
+#### Checks and evidence
+
+- The broad Cloud and release pytest selection passed 458 cases. The final focused run passed 15 cases in `test_cloud_generation_queue.py` and `test_cloud_one_shot.py`, including the additional parallel-funding test. Queue coverage includes parsing and bounds, weighted ordering and cancellation at 1, 8 and 32 active slots, and HTTP 429 at waiting limits of zero and one followed by same-key retry and replay.
+- The rebuilt candidate package matched 999 worktree sources. Its bundle SHA-256 was `201545d67c4c246965435604bc5215ebd8e22d13f776b60fdc7e4062ec7504af`. The Linux Cloud image used the exact packaged runtime with the rebuilt, pinned dependency layer. The existing verified Next build was reused because this change is Python-only.
+- The workloads, raw aggregates, host snapshots, runner and cleanup results are under `.artifacts/stage2-first-reply/concurrency/`. The bounded stacks used internal networks and loopback Caddy. Only mock providers and fixture accounts were used. Repository defaults remain 2 active / 32 waiting. No staging or production settings changed.
+- Cleanup verified that no Stage 2 containers, networks, volumes or image tags remained. All eight Penpot containers remained up.

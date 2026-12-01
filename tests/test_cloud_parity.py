@@ -148,16 +148,15 @@ async def test_hosted_requests_reuse_schema_until_database_is_replaced(tmp_path,
     app = create_app(cfg)
     owner = enroll(app)
     path = CloudStorageContext.for_owner(cfg.root / "tenants", owner).directory / "data.db"
-    original_script = storage.aiosqlite.Connection.executescript
+    initialize = storage._initialize_hosted
     schema_runs = 0
 
-    async def count_initialization(connection, script):
+    def count_initialization(path):
         nonlocal schema_runs
-        if script == storage.CLOUD_SCHEMA_DDL:
-            schema_runs += 1
-        return await original_script(connection, script)
+        schema_runs += 1
+        return initialize(path)
 
-    monkeypatch.setattr(storage.aiosqlite.Connection, "executescript", count_initialization)
+    monkeypatch.setattr(storage, "_initialize_hosted", count_initialization)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=cfg.origin,
                                  cookies={SESSION_COOKIE: "browser"}) as client:
         history = "/api/chat/history?session_id=fixture"

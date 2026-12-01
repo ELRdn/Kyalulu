@@ -178,3 +178,26 @@ it('preserves the quoted spend cap while settling a lower actual charge without 
   expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({quote_id:'private-q',max_credits:120});
   expect(done).toHaveBeenCalledWith('safe',expect.objectContaining({charged_credits:3}));
 });
+
+it('renders provisional Cloud deltas, resets a rejected attempt and adopts the terminal reply', async () => {
+  setCloud(true);
+  setCloudOwner('owner');
+  const calls: string[] = [];
+  const frames = [
+    'event: token\ndata: {"token":"legacy token is ignored"}\n\n',
+    'event: delta\ndata: {"text":"First"}\n\n',
+    'event: delta\ndata: {"text":"","reset":true}\n\n',
+    'event: delta\ndata: {"text":"Second"}\n\n',
+    'event: done\ndata: {"full":"Authoritative"}\n\n',
+  ];
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({quote_id:'q',max_credits:30,
+      route:{display_name:'Cloud',provider:'openrouter',model:'fixture'}}))
+    .mockResolvedValueOnce(new Response(frames.join(''))));
+  await new Promise<void>((resolve, reject) => streamChat('cloud-standard', [{role:'user',content:'Fixture'}], {}, {
+    onToken: value => calls.push(value), onReset: () => calls.push('reset'),
+    onDone: full => { calls.push(full); resolve(); },
+    onError: error => reject(Error(error)),
+  }));
+  expect(calls).toEqual(['First', 'reset', 'Second', 'Authoritative']);
+});

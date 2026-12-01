@@ -1,9 +1,14 @@
 """SQLite 初期化・マイグレーション (軽量版)"""
 
-from python.storage.context import CURRENT_STORAGE, get_db_path
-import aiosqlite
+from contextlib import closing
 import os
 from pathlib import Path
+import sqlite3
+
+import aiosqlite
+import anyio
+
+from python.storage.context import CURRENT_STORAGE, get_db_path
 
 DB_PATH = Path(os.environ.get("KYALULU_DATA_DIR", str(Path(__file__).resolve().parents[2]))) / "data.db"
 
@@ -200,6 +205,18 @@ def database_identity(path: Path) -> tuple[int, int] | None:
     return stat.st_dev, stat.st_ino
 
 
+def _initialize_hosted(path: Path) -> None:
+    # Run the schema and historical migrations as one worker job and transaction.
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(CLOUD_SCHEMA_DDL)
+        for sql in MIGRATIONS:
+            try:
+                db.execute(sql)
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+
+
 async def init_db() -> None:
     """DB初期化（存在しなければ作成）+ 軽量マイグレーション"""
     path = get_db_path(DB_PATH)
@@ -210,10 +227,11 @@ async def init_db() -> None:
     if initialized and initialized[1] and initialized == database_identity(path):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    if context:
+        await anyio.to_thread.run_sync(_initialize_hosted, path)
+        return
     async with aiosqlite.connect(path) as db:
-        # Commit the hosted schema and its migrations together. Autocommit would
-        # sync the database once per statement during concurrent tenant startup.
-        await db.executescript(CLOUD_SCHEMA_DDL if context else DDL)
+        await db.executescript(DDL)
         # マイグレーション（列が無ければ追加、あれば無視）
         for sql in MIGRATIONS:
             try:

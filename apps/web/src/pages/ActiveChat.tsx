@@ -909,8 +909,8 @@ function ActiveChatSession() {
           }
           failedSend.current = e;
           setError(e);
-          if (details?.rejected) setMessages(previous);
-          else void recovery.reconcile();
+          if (cloud_mode || details?.rejected) setMessages(previous);
+          if (!details?.rejected) void recovery.reconcile();
           if (debugOpen) void loadDebug();
         },
       });

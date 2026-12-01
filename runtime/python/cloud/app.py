@@ -1,6 +1,7 @@
 """Separate hosted API. The unrestricted local/admin app is never mounted here."""
 
 import asyncio
+import anyio
 import json
 import re
 import time
@@ -20,7 +21,7 @@ from .billing import StripeBilling
 from .config import CloudConfig
 from .account_profile import AccountProfile
 from .contracts import PLANS
-from .generation import CloudGenerations, CloudChat
+from .generation import CloudGenerations, CloudChat, OneShotChat
 from .queue import GenerationQueue
 from .safety import declared_sfw
 from .store import CloudStore, CloudError, digest, fingerprint, run_attached_transaction
@@ -41,7 +42,9 @@ def create_app(config=None, *, transport=None, ad_provider=None):
     profiles = AccountProfile(store)
     auth, sync, backups = SupabaseAuth(config, store, transport), SyncService(store), Backups(store)
     locks, initialized = {}, {}
-    jobs = CloudGenerations(store, GenerationQueue(), sync, locks, transport)
+    initializing, backup_tasks = {}, {}
+    jobs = CloudGenerations(store, GenerationQueue(config.generation_concurrency, config.generation_queue_max),
+                            sync, locks, transport)
     billing = StripeBilling(store, backups, transport)
     transfers = Transfers(store, sync)
     from .community import Community, public_document
@@ -65,6 +68,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                 for worker in workers: worker.cancel()
                 await asyncio.gather(*workers, return_exceptions=True)
                 await jobs.shutdown()
+                await asyncio.gather(*initializing.values(), *backup_tasks.values(), return_exceptions=True)
 
     app = FastAPI(
         title="Kyalulu Cloud", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
@@ -107,6 +111,44 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                 current = storage.database_identity(path)
                 initialized[owner] = current
             return current
+
+    def initialize_signed_in(owner):
+        if owner in initialized or owner in initializing:
+            return
+
+        async def initialize():
+            try:
+                context = CloudStorageContext.for_owner(config.root / "tenants", owner)
+                with storage_context(context):
+                    await ensure(owner)
+            except Exception:
+                # A private request retries initialization and reports its own failure.
+                pass
+            finally:
+                initializing.pop(owner, None)
+
+        initializing[owner] = asyncio.create_task(initialize())
+
+    def backup_after_commit(owner, task, path):
+        def enqueue(completed):
+            if completed.cancelled() or completed.exception() is not None or owner in backup_tasks:
+                return
+            if completed.result()["status"] != "completed":
+                return
+
+            async def backup():
+                try:
+                    async with locks[owner]:
+                        await anyio.to_thread.run_sync(backups.create, owner, path)
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).warning("Scheduled tenant backup failed")
+                finally:
+                    backup_tasks.pop(owner, None)
+
+            backup_tasks[owner] = asyncio.create_task(backup())
+
+        task.add_done_callback(enqueue)
 
     async def pending():
         import aiosqlite
@@ -244,7 +286,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                     expected_owner = request.headers.get('x-kyalulu-owner')
                     sync_scope = request.url.path.startswith(('/api/cloud/app/sync', '/api/cloud/app/runtime-consent', '/api/cloud/app/entities/'))
                     bootstrap = request.url.path == '/api/cloud/app/sync/device' and request.method == 'GET' and getattr(request.state, 'app_sync_device', None)
-                    opening = request.url.path == '/api/chat/settings/opening'
+                    opening = request.url.path in {'/api/chat/settings/opening', '/api/chat/start/stream'}
                     if (sync_scope and not bootstrap or opening or expected_owner is not None) and expected_owner != owner:
                         raise CloudError('sync_account_changed', 403)
                     publication_withdrawal = request.method == 'DELETE' and re.fullmatch(r'/api/cloud/app/publications/[^/]+', request.url.path) is not None
@@ -406,6 +448,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         try:
             owner = await auth.owner(request.cookies.get(SESSION_COOKIE))
             authenticated = True
+            initialize_signed_in(owner)
         except CloudError:
             pass
         login_countries = (sorted(country for country, policy in config.region_policies
@@ -417,6 +460,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
             "authenticated": authenticated,
             "owner_scope": owner,
             "atomic_chat_opening": True,
+            "one_shot_chat": True,
             "administrative": False,
             "sfw": True,
             "safety_screening": False,
@@ -471,6 +515,11 @@ def create_app(config=None, *, transport=None, ad_provider=None):
             response = RedirectResponse(config.origin + "/#/?login_error=" + label, status_code=303)
             response.delete_cookie(FLOW_COOKIE, secure=True, httponly=True, path="/")
             return response
+        try:
+            initialize_signed_in(await auth.owner(token))
+        except Exception:
+            # Warm-up is optional; the first private request initializes the tenant itself.
+            pass
         response = RedirectResponse(config.origin + "/#/", status_code=303)
         response.set_cookie(
             SESSION_COOKIE,
@@ -556,54 +605,58 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         async with locks.setdefault(request.state.owner, asyncio.Lock()):
             return await jobs.quote(request.state.owner, body, resolve_history=resolve_history)
 
-    async def start(body, request):
+    async def start(body, request, *, one_shot=False):
         owner = request.state.owner
-        directory = get_db_path(storage.DB_PATH).parent
-        if storage_usage(directory) + 128_000 > store.entitlements(owner).storage_bytes:
-            raise CloudError("cloud_storage_full", 413)
-        backups.create(owner, directory / "data.db")
-        return await jobs.start(owner, body)
+        task = await (jobs.one_shot(owner, body) if one_shot else jobs.start(owner, body))
+        backup_after_commit(owner, task, get_db_path(storage.DB_PATH))
+        return task
 
     @app.post("/api/chat")
     async def chat(body: CloudChat, request: Request):
         task = await start(body, request)
         return await asyncio.shield(task)
 
-    @app.post("/api/chat/stream")
-    async def chat_stream(body: CloudChat, request: Request):
-        task = await start(body, request)
+    def stream_response(body, request, task):
+        owner = request.state.owner
+        updates = jobs.updates.get((owner, body.generation_id))
 
         async def stream():
-            yield {
-                "event": "meta",
-                "data": json.dumps(
-                    {"generation_id": body.generation_id, "model_id": body.model_id}
-                ),
-            }
-            last = None
-            while not task.done():
-                progress = jobs.progress.get((request.state.owner, body.generation_id))
-                if progress and progress["stage"] != last:
-                    last = progress["stage"]
-                    yield {"event": "progress", "data": json.dumps(progress)}
-                await asyncio.wait({task}, timeout=0.1)
+            yield {"event": "meta", "data": json.dumps({
+                "owner": owner, "session_id": body.session_id,
+                "generation_id": body.generation_id, "model_id": body.model_id,
+            })}
+            if updates is not None:
+                async for event, value in updates.read(task):
+                    yield {"event": event, "data": json.dumps(value, ensure_ascii=False)}
             result = await asyncio.shield(task)
-            progress = jobs.progress.get((request.state.owner, body.generation_id))
-            if progress and progress["stage"] != last:
-                yield {"event": "progress", "data": json.dumps(progress)}
             if result.get("status") == "completed":
                 yield {"event": "done", "data": json.dumps(result, ensure_ascii=False)}
             else:
-                yield {
-                    "event": "error",
-                    "data": json.dumps({"error": result.get("error", "generation_failed")}),
-                }
+                yield {"event": "error", "data": json.dumps({
+                    "error": result.get("error", "generation_failed"),
+                    "status": result["status"], "generation_id": body.generation_id,
+                })}
 
         return EventSourceResponse(stream(), headers={"Cache-Control": "no-store"})
 
+    @app.post("/api/chat/stream")
+    async def chat_stream(body: CloudChat, request: Request):
+        return stream_response(body, request, await start(body, request))
+
+    @app.post("/api/chat/start/stream")
+    async def one_shot_stream(body: OneShotChat, request: Request):
+        return stream_response(body, request, await start(body, request, one_shot=True))
+
     @app.get("/api/chat/generations/{generation_id}")
-    async def generation_status(generation_id: str, session_id: str):
-        return await generations.status(generation_id, session_id)
+    async def generation_status(generation_id: str, session_id: str, request: Request):
+        result = await generations.status(generation_id, session_id)
+        if result["status"] == "not_found" and store.failed_reservation_released(request.state.owner, generation_id):
+            # A terminal control-store row fences the old key. Recheck the tenant in
+            # case its receipt was created between the first read and settlement.
+            result = await generations.status(generation_id, session_id)
+            if result["status"] == "not_found":
+                result["reservation_released"] = True
+        return result
 
     @app.post("/api/chat/generations/{generation_id}/cancel")
     async def cancel(generation_id: str, session_id: str, request: Request):

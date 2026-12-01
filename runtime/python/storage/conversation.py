@@ -130,11 +130,15 @@ async def resolve_messages(session_id: str, messages: list[dict], regenerate_mes
 
 
 async def resolve_messages_with_revision(session_id: str, messages: list[dict], regenerate_message_id: int | None,
-                                         history_revision: str | None, *, capture_revision=False) -> tuple[list[dict], str]:
+                                         history_revision: str | None, *, capture_revision=False, require_existing=False) -> tuple[list[dict], str]:
     await storage.init_db()
     async with aiosqlite.connect(get_db_path(storage.DB_PATH)) as db:
         await db.execute("BEGIN")
         current, history, summaries = await _context_snapshot(db, session_id)
+        if require_existing and not history:
+            settings = await db.execute_fetchall("SELECT 1 FROM session_settings WHERE session_id=?", (session_id,))
+            if not settings:
+                raise generations.Conflict("conversation no longer exists")
         if history_revision != current and not (capture_revision and history_revision is None):
             raise generations.Conflict("history changed; reload conversation context before generation")
     if not messages or messages[-1].get("role") != "user":

@@ -121,11 +121,11 @@ def config(tmp_path):
         openrouter_approved=True, openrouter_key="mock-key")
 
 
-def enroll(app):
+def enroll(app, cookie="browser"):
     owner = str(uuid4())
     app.state.store.account(owner, consent=provider_consent_version(app.state.store.config))
-    app.state.store.admin_grant(owner, 500, "once")
-    app.state.auth.save("browser", owner, {"access_token": "fixture",
+    app.state.store.admin_grant(owner, 500, "once-" + owner)
+    app.state.auth.save(cookie, owner, {"access_token": "fixture",
         "refresh_token": "fixture", "expires_in": 3600})
     return owner
 

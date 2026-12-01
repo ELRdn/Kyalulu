@@ -225,8 +225,14 @@ class Backups:
 
 
 def storage_usage(directory):
-    return sum(
-        p.stat().st_size
-        for p in directory.rglob("*")
-        if p.is_file() and not p.is_symlink() and p.suffix not in {".tmp", ".lock"}
-    )
+    """Count current tenant bytes, including mutable SQLite sidecars."""
+    pending = [directory]
+    size = 0
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(entry.path)
+                elif entry.is_file(follow_symlinks=False) and Path(entry.name).suffix not in {".tmp", ".lock"}:
+                    size += entry.stat(follow_symlinks=False).st_size
+    return size

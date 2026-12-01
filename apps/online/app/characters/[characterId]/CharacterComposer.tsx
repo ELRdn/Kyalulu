@@ -7,12 +7,12 @@ import { stageChatFirstSend } from '../../../../web/src/lib/chatFirstSend';
 import { cloudConnectionScope } from '../../../../web/src/lib/cloudMode';
 import { selectedExecutionTarget } from '../../../../web/src/lib/executionPreference';
 import type { SessionSettings } from '../../../../web/src/lib/api';
-import { prepareSessionSettings, saveSessionOpening, newSessionId, type SessionRequest } from '../../../../web/src/lib/sessionSetup';
+import { prepareSessionSettings, saveSessionOpening, newSessionId, readDefaultPersona, type SessionRequest } from '../../../../web/src/lib/sessionSetup';
 import { preloadChatRoute } from '../../_runtime/chatRouteModules';
+import { beginOpening, OPENING_CREDIT_LIMIT } from '../../_runtime/cloudOpening';
 
 type StartAttempt = { owner: string; session: string; prepared: boolean; atomicOpening: boolean;
   settings?: SessionSettings; historyRevision?: string; nextOpening?: boolean };
-const DRAFT_PRELOAD_DELAY_MS = 400;
 const OPENING_DELIVERY = 'X-Kyalulu-Next-Opening';
 
 async function currentAccess() {
@@ -27,7 +27,15 @@ async function currentAccess() {
   return owner ? { owner, nextBrowse: response.headers.get('X-Kyalulu-Next-Browse') === '1',
     nextChats: response.headers.get('X-Kyalulu-Next-Chats') === '1',
     openingDelivery: response.headers.get(OPENING_DELIVERY) === '1',
-    atomicOpening: status.atomic_chat_opening === true } : null;
+    atomicOpening: status.atomic_chat_opening === true, oneShot: status.one_shot_chat === true } : null;
+}
+
+function standardModel(owner: string) {
+  try {
+    const scope = encodeURIComponent(cloudConnectionScope(location.origin, owner));
+    const explicit = localStorage.getItem('kyalulu-explicit-model:' + scope);
+    return !explicit || explicit === 'cloud-standard';
+  } catch { return false; }
 }
 
 export default function CharacterComposer({ character, opening, initialLanguage, runtimeScripts }: {
@@ -37,14 +45,12 @@ export default function CharacterComposer({ character, opening, initialLanguage,
   const [access, setAccess] = useState<Awaited<ReturnType<typeof currentAccess>>>(null);
   const owner = access?.owner ?? null;
   const [draft, setDraft] = useState('');
-  const [draftEdited, setDraftEdited] = useState(false);
   const [en, setEnglish] = useState(initialLanguage === 'en');
   const [phase, setPhase] = useState<'preparing' | 'opening' | null>(null);
   const busy = phase !== null;
   const [error, setError] = useState<'draft' | 'start' | null>(null);
   const revision = useRef(0);
   const submitting = useRef(false);
-  const draftPreload = useRef<AbortController | null>(null);
   const attempt = useRef<StartAttempt | null>(null);
   const fullProfile = '/characters/' + encodeURIComponent(character) + '?view=profile';
 
@@ -55,7 +61,6 @@ export default function CharacterComposer({ character, opening, initialLanguage,
       setPhase(null);
       setAccess(null);
       setDraft('');
-      setDraftEdited(false);
       try {
         if (selectedExecutionTarget('cloud') !== 'cloud') {
           location.replace(fullProfile);
@@ -86,34 +91,27 @@ export default function CharacterComposer({ character, opening, initialLanguage,
     };
   }, [character, fullProfile]);
 
-  const canPrepare = !!access?.nextBrowse && access.nextChats && owner !== 'guest'
-    && opening?.id === character && draftEdited && !!draft.trim();
+  const canPrepare = !!access?.nextBrowse && access.nextChats && owner !== 'guest' && opening?.id === character;
   useEffect(() => {
-    if (!canPrepare || busy || !runtimeScripts.length) return;
-    const epoch = revision.current;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (!canPrepare || !runtimeScripts.length || document.hidden || connection?.saveData
+        || selectedExecutionTarget('cloud') !== 'cloud') return;
     const controller = new AbortController();
-    draftPreload.current = controller;
-    const timer = window.setTimeout(() => {
-      const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-      if (revision.current !== epoch || submitting.current || document.hidden
-          || connection?.saveData || selectedExecutionTarget('cloud') !== 'cloud') return;
-      for (const script of runtimeScripts) {
-        // Fill the HTTP cache without evaluating scripts or applying chat styles.
-        void fetch(script, { cache: 'force-cache', mode: 'same-origin', redirect: 'error',
-          priority: 'low', signal: controller.signal }).then(res => res.ok ? res.arrayBuffer() : undefined).catch(() => {});
-      }
-    }, DRAFT_PRELOAD_DELAY_MS);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-      if (draftPreload.current === controller) draftPreload.current = null;
-    };
-  }, [canPrepare, busy, runtimeScripts]);
+    for (const script of runtimeScripts) {
+      // Warm immutable bytes while the composer is available, including during
+      // the opening write. The destination still loads the code after the write.
+      void fetch(script, { cache: 'force-cache', mode: 'same-origin', redirect: 'error',
+        priority: 'low', signal: controller.signal }).then(res => res.ok ? res.arrayBuffer() : undefined).catch(() => {});
+    }
+    return () => controller.abort();
+  }, [canPrepare, runtimeScripts]);
+
+  const oneShotAvailable = canPrepare && access.oneShot && access.openingDelivery && !!opening?.intro?.trim() &&
+    !readDefaultPersona(owner!) && standardModel(owner!);
 
   async function start() {
     if (!access || !owner || submitting.current) return;
     submitting.current = true;
-    draftPreload.current?.abort();
     const epoch = revision.current;
     setPhase('preparing');
     setError(null);
@@ -126,6 +124,15 @@ export default function CharacterComposer({ character, opening, initialLanguage,
       access.nextBrowse && access.nextChats && !!openingOptions?.intro.trim() && !!text;
     let accessLost = false;
     try {
+      if (oneShotAvailable && text && current()) {
+        const session = newSessionId();
+        beginOpening({ owner, sessionId: session, characterId: character }, text);
+        try { saveCharacterDraft(character, owner, ''); } catch { /* The sent draft is already durable. */ }
+        setPhase('opening');
+        preloadChatRoute();
+        router.push('/chats/' + encodeURIComponent(session));
+        return;
+      }
       const confirmed = verifyOnOpening ? access : await currentAccess();
       if (revision.current !== epoch) return;
       if (confirmed?.owner !== owner || !current()) {
@@ -206,12 +213,13 @@ export default function CharacterComposer({ character, opening, initialLanguage,
         <input aria-label={en ? 'First message' : '最初のメッセージ'} value={draft} disabled={busy} onChange={event => {
           const value = event.target.value;
           setDraft(value);
-          setDraftEdited(true);
           try { saveCharacterDraft(character, owner, value); } catch { setError('draft'); }
         }} />
       </label>
       <button type="submit" disabled={busy}>{en ? 'Start conversation' : '会話をはじめる'}</button>
     </form>}
+    {oneShotAvailable && <p>{en ? `Up to ${OPENING_CREDIT_LIMIT} credits for a saved reply.`
+      : `返信が保存された場合、最大${OPENING_CREDIT_LIMIT}クレジットを消費します。`}</p>}
     <div role="status">{phase === 'preparing' ? (en ? 'Preparing conversation…' : '会話を準備中…')
       : phase === 'opening' ? (en ? 'Opening conversation…' : '会話を開いています…') : null}</div>
     {error === 'draft' && <p role="alert">{en ? 'Your browser could not save this draft.' : 'ブラウザに下書きを保存できませんでした。'}</p>}

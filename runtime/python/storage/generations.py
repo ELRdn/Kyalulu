@@ -45,9 +45,9 @@ async def erasure_revision():
         return await _erasure_revision(db)
 
 
-async def reserve(generation_id: str, session_id: str, body: dict, *, expected_erasure_revision=None):
+async def reserve(generation_id: str, session_id: str, body: dict, *, expected_erasure_revision=None, replay_body=None):
     await storage.init_db()
-    digest = fingerprint(body)
+    digest = fingerprint(body if replay_body is None else replay_body)
     async with transaction() as db:
         # Cloud prepares memory before reserving; fence deletion across that gap.
         if expected_erasure_revision is not None and expected_erasure_revision != await _erasure_revision(db):
@@ -74,6 +74,33 @@ async def reserve(generation_id: str, session_id: str, body: dict, *, expected_e
     return None
 
 
+# An opening remains virtual until the successful first turn is committed.
+# Check all per-session sources that could give an existing session an identity.
+OPENING_EXISTS = """SELECT
+    EXISTS(SELECT 1 FROM session_settings WHERE session_id=:sid)
+ OR EXISTS(SELECT 1 FROM chat_history WHERE session_id=:sid)
+ OR EXISTS(SELECT 1 FROM runtime_states WHERE session_id=:sid)
+ OR EXISTS(SELECT 1 FROM session_memory WHERE session_id=:sid)
+ OR EXISTS(SELECT 1 FROM session_scopes WHERE session_id=:sid)
+ OR EXISTS(SELECT 1 FROM conversation_summaries WHERE session_id=:sid)
+ OR EXISTS(SELECT 1 FROM session_deletions WHERE session_id=:sid)"""
+
+
+def reserve_opening(path, generation_id, sid, body):
+    import sqlite3
+    from contextlib import closing
+
+    try:
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(OPENING_EXISTS, {"sid": sid}).fetchone()[0]:
+                raise Conflict("conversation opening already exists")
+            db.execute("INSERT INTO generations(generation_id,session_id,fingerprint,status) VALUES(?,?,?,'pending')",
+                       (generation_id, sid, fingerprint(body)))
+    except sqlite3.IntegrityError as exc:
+        raise Conflict("another generation is running in this session") from exc
+
+
 async def load_state(session_id: str, settings: dict) -> RuntimeState:
     async with aiosqlite.connect(get_db_path(storage.DB_PATH)) as db:
         row = await (await db.execute("SELECT state_json FROM runtime_states WHERE session_id=?", (session_id,))).fetchone()
@@ -93,7 +120,7 @@ async def load_state(session_id: str, settings: dict) -> RuntimeState:
 async def finish(generation_id: str, result: dict, user: dict | None, model_id: str,
                  *, memory_scope: str | None = None, memory_turn: int | None = None,
                  evidence_text: str = "", cloud_revision: tuple | None = None,
-                 settings_snapshot: dict | None = None):
+                 settings_snapshot: dict | None = None, opening: dict | None = None):
     async with transaction() as db:
         save_started = time.perf_counter()
         if cloud_revision:
@@ -115,6 +142,19 @@ async def finish(generation_id: str, result: dict, user: dict | None, model_id: 
         from . import conversation, memories
         user_id = assistant_id = None
         save_reply = result["status"] == "completed" or (result["status"] == "invalid" and result.get("reply") and result.get("mode") == "immersion")
+        if save_reply and opening is not None:
+            existing = await db.execute_fetchall(OPENING_EXISTS, {"sid": sid})
+            if existing[0][0]:
+                raise Conflict("conversation opening already exists")
+            await memories.session_scope(opening, db=db)
+            await db.execute(
+                "INSERT INTO session_settings(session_id,system_prompt,temperature,character_id,persona_id,world_id,intro,library_binding)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (sid, opening["system_prompt"], opening["temperature"], opening["character_id"],
+                 opening["persona_id"], opening["world_id"], opening["intro"], json.dumps(opening["library_binding"])),
+            )
+            await db.execute("INSERT INTO chat_history(session_id,role,content,model_id) VALUES(?,'assistant',?,'intro')",
+                             (sid, opening["intro"]))
         if save_reply:
             replacement = result.get("replace_message_id")
             if replacement:

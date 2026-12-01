@@ -682,35 +682,42 @@ async def test_stripe_funded_purchase_replay_and_refund(config):
         )
 
 
+@pytest.mark.parametrize("concurrency", [1, 8, 32])
 @pytest.mark.asyncio
-async def test_queue_fairness_and_cancelled_waiters():
+async def test_queue_fairness_and_cancelled_waiters(concurrency):
     from python.cloud.queue import GenerationQueue
 
-    queue = GenerationQueue(concurrency=1)
+    queue = GenerationQueue(concurrency=concurrency)
     order = []
-    held = asyncio.Event()
     release = asyncio.Event()
 
     async def blocker():
         async with queue.slot():
-            held.set()
             await release.wait()
 
     async def job(name, weight):
         async with queue.slot(weight):
             order.append(name)
 
-    block = asyncio.create_task(blocker())
-    await held.wait()
+    blockers = [asyncio.create_task(blocker()) for _ in range(concurrency)]
+    await asyncio.sleep(0)
+    assert queue.active == concurrency
     tasks = [
         asyncio.create_task(job(name, weight))
         for name, weight in [("p1", 2), ("p2", 2), ("n1", 1), ("p3", 2), ("n2", 1)]
     ]
     await asyncio.sleep(0)
+    cancelled = asyncio.create_task(job("cancelled", 2))
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
     release.set()
-    await asyncio.gather(block, *tasks)
+    await asyncio.gather(*blockers, *tasks)
+    assert [name for name in order if name.startswith("p")] == ["p1", "p2", "p3"]
+    assert [name for name in order if name.startswith("n")] == ["n1", "n2"]
     assert order.index("n1") < order.index("p3")
-    assert order[-1] == "n2" and queue.active == 0
+    assert queue.active == 0 and not any(queue.queues.values())
 
 
 @pytest.mark.asyncio

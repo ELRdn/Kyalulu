@@ -648,6 +648,13 @@ export function streamChat(
           const data = JSON.parse(event.data);
           if (event.event === "token" && !cloud) { firstBody(data.token ?? ''); handlers.onToken(data.token ?? ""); }
           else if (event.event === "reset" && !cloud) { firstBody(data.full ?? ''); handlers.onReset?.(data.full ?? ""); }
+          else if (event.event === "delta" && cloud) {
+            if (data.reset === true) handlers.onReset?.("");
+            else if (typeof data.text === 'string' && data.text) {
+              firstBody(data.text);
+              handlers.onToken(data.text);
+            }
+          }
           else if (event.event === "meta") handlers.onMeta?.(data);
           else if (event.event === 'progress') handlers.onProgress?.(GenerationProgressSchema.parse(data));
           else if (event.event === "done") {
