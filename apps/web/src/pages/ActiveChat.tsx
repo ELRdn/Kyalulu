@@ -4,6 +4,7 @@ import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   fetchHistory,
+  fetchCloudHistory,
   fetchHistoryPage,
   fetchSessions,
   clearHistory,
@@ -78,7 +79,7 @@ import CloudRouteControls, {defaultCloudRoute,type CloudRouteChoice} from '../co
 import { useCapabilities } from '../lib/capabilities';
 import { branchSession, deleteSessionData, eraseConversationConfirm } from '../lib/api';
 import CloudQuoteConfirmation, { useQuoteConfirmation } from '../components/CloudQuoteConfirmation';
-import type { CloudQuote } from '../lib/quoteConsent';
+import type { CloudQuoteDisplay } from '../lib/quoteConsent';
 import { cloudOwner } from '../lib/cloudMode';
 import { setGenerationBusy, executionTarget, useLanguage } from '../lib/appContext';
 import { AdBanner } from '../components/CreditOptions';
@@ -158,7 +159,7 @@ function ActiveChatSession() {
   const language = useLanguage(), en = language === 'en';
   const { capabilities, error: capabilitiesError, reload: reloadCapabilities } = useCapabilities();
   const { quote, consent } = useQuoteConfirmation();
-  const [lastQuote, setLastQuote] = useState<CloudQuote | null>(null);
+  const [lastQuote, setLastQuote] = useState<CloudQuoteDisplay | null>(null);
   const [progress, setProgress] = useState<GenerationProgress | null>(null);
   const [clientTimings, setClientTimings] = useState<ClientTimings | null>(null);
   const [visualNovel, setVisualNovel] = useState(false);
@@ -237,6 +238,7 @@ function ActiveChatSession() {
   const listRef = useRef<HTMLDivElement>(null);
   const settingsLoadedRef = useRef(false);
   const savedSettingsRef = useRef<string | null>(null);
+  const historyRevisionRef = useRef<string | undefined>(undefined);
   const autoSaveTimer = useRef<number | null>(null);
   const requestEpochRef = useRef(0);
   const sendingRef = useRef(false);
@@ -279,7 +281,7 @@ function ActiveChatSession() {
   const sessionGenRef = useRef(0);
   const activeSessionRef = useRef(sessionId);
   activeSessionRef.current = sessionId;
-  const recovery = useChatRecovery(sessionId, (history, status) => {
+  const recovery = useChatRecovery(sessionId, (history, status, revision) => {
     requestEpochRef.current += 1;
     stopRef.current?.();
     stopRef.current = null;
@@ -291,7 +293,12 @@ function ActiveChatSession() {
       setError(current => current === sendError ? null : current);
     }
     if(executionTarget()==='device')void loadHistory(sessionId);
-    else{setMessages(history.filter(m => m.role !== "system"));setBaselineModel(conversationModel(history));setHistoryReady(true);}
+    else {
+      historyRevisionRef.current = revision;
+      setMessages(history.filter(m => m.role !== "system"));
+      setBaselineModel(conversationModel(history));
+      setHistoryReady(true);
+    }
     void loadSessions();
   }, confirm);
   const input = recovery.input;
@@ -345,9 +352,11 @@ function ActiveChatSession() {
     historyBusyRef.current=true;setHistoryLoading(true);
     try {
       const page=executionTarget()==='device'?await fetchHistoryPage(sid,cursor):null;
-      const h = page?.history??await fetchHistory(sid);
+      const snapshot = executionTarget() === 'cloud' ? await fetchCloudHistory(sid) : null;
+      const h = page?.history ?? snapshot?.history ?? await fetchHistory(sid);
       if (gen !== sessionGenRef.current || epoch !== requestEpochRef.current || request!==historyRequestRef.current || scope!==connectionScope() || sid !== activeSessionRef.current) return;
       if(editingRef.current!==null)return;
+      historyRevisionRef.current = snapshot?.revision;
       const filtered = h.filter((x) => x.role !== "system");
       chatReopenedAnalytics(analyticsLoadedSession, sid, filtered.some(message => message.content.trim().length > 0));
       setMessages(filtered);
@@ -543,8 +552,10 @@ function ActiveChatSession() {
     setSettingsStatus(null);
     try {
       const s: SessionSettings = { session_id: sessionId, system_prompt: systemPrompt, temperature, character_id: characterId, persona_id: personaId, world_id: worldId, intro, library_binding: libraryBinding };
+      historyRevisionRef.current = undefined;
       await saveSettings(s);
       savedSettingsRef.current = settingsSnapshot(s);
+      if (sameDestination() && activeSessionRef.current === s.session_id && executionTarget() === 'cloud') void loadHistory(s.session_id);
       setSettingsStatus("保存しました ✓");
       setTimeout(() => setSettingsStatus(null), 2000);
     } catch (e) {
@@ -650,9 +661,11 @@ function ActiveChatSession() {
     autoSaveTimer.current = window.setTimeout(async () => {
       if (gen !== sessionGenRef.current || mutationBlocked()) return;
       try {
+        historyRevisionRef.current = undefined;
         await saveSettings(settings);
         if (gen !== sessionGenRef.current) return;
         savedSettingsRef.current = snapshot;
+        if (sameDestination() && executionTarget() === 'cloud' && !sendingRef.current) void loadHistory(sessionId);
         setSettingsStatus("自動保存 ✓");
         setTimeout(() => setSettingsStatus((prev) => (prev === "自動保存 ✓" ? null : prev)), 1800);
       } catch (e) {
@@ -824,8 +837,10 @@ function ActiveChatSession() {
     if (next.at(-1)?.role !== "user") return;
     const settings: SessionSettings = { session_id: sessionId, system_prompt: systemPrompt, temperature,
       character_id: characterId, persona_id: personaId, world_id: worldId, intro, library_binding: libraryBinding };
-    const savedOpening = cloud_mode && capabilities.features.stored_context && settingsSnapshot(settings) === savedSettingsRef.current
-      ? openingRevision : undefined;
+    const settingsUnchanged = settingsSnapshot(settings) === savedSettingsRef.current;
+    const savedOpening = cloud_mode && capabilities.features.stored_context && settingsUnchanged ? openingRevision : undefined;
+    const oneShotRevision = settingsUnchanged && canUseOneShot && next.at(-1)!.content.length <= 12000
+      ? savedOpening ?? historyRevisionRef.current : undefined;
     sendingRef.current = true;
     dispatchedRef.current = false; generationIdRef.current = null;
     const epoch = ++requestEpochRef.current;
@@ -842,7 +857,7 @@ function ActiveChatSession() {
     if (!regenerateId) setMessages([...next, { role: "assistant", content: "" }]);
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     try {
-      if (!savedOpening) await saveSettings(settings);
+      if (!savedOpening && !oneShotRevision) await saveSettings(settings);
     } catch (e) {
       if (current()) {
         setError(`設定保存に失敗したため送信しませんでした: ${String(e)}`);
@@ -871,7 +886,8 @@ function ActiveChatSession() {
     stopRef.current = streamChat(modelId, next,
       { session_id: sessionId, generation_id: generationId, temperature, regenerate_message_id: regenerateId, allow_nsfw: showNsfw,
         ...(cloud_mode && capabilities.features.stored_context ? { context_mode: 'stored' as const,
-          quoteResolvesHistory: capabilities.features.quote_resolves_history, history_revision: savedOpening } : {}),
+          quoteResolvesHistory: capabilities.features.quote_resolves_history, history_revision: oneShotRevision ?? savedOpening,
+          oneShotCeiling: oneShotRevision ? oneShotCeiling : undefined } : {}),
         ...(cloud_mode && modelId==='cloud-standard' ? submittedCloudRoute : {}),
         // 「注文して作り直す」はこの1回の生成だけに指示を足す（保存される設定は変えない）
         system_prompt: request ? `${systemPrompt.trim()}\n\n# この返事だけの注文\n${request}`.trim() : systemPrompt }, {
@@ -900,7 +916,9 @@ function ActiveChatSession() {
         onError: (e, details) => {
           if (!current()) return;
           sendingRef.current = false; setStreaming(false); setProgress(null); stopRef.current = null;
-          if (savedOpening && details?.rejected && details.code === 'history_revision_conflict') {
+          if ((savedOpening || oneShotRevision) && details?.rejected &&
+              ['history_revision_conflict', 'generation_context_changed', 'regeneration_conflict'].includes(details.code ?? '')) {
+            historyRevisionRef.current = undefined;
             setMessages(previous);
             settingsLoadedRef.current = false;
             setSettingsReady(false);
@@ -1017,6 +1035,10 @@ function ActiveChatSession() {
   const railRecent = railSessions.filter((s) => !pinned.includes(s.session_id));
   const worldNameOf = (id?: string | null) => worlds.find((w) => w.id === id)?.display_name;
   const canRegenerate = !!capabilities?.features.regenerate && !mutationLocked && !historyLoading && !historyPage?.next && messages.at(-1)?.role === "assistant" && !!messages.at(-1)?.id && messages.at(-2)?.role === "user";
+  const oneShotCeiling = currentModel?.one_shot_max_credits;
+  const canUseOneShot = cloud_mode && capabilities?.features.stored_context && !!historyRevisionRef.current &&
+    Number.isSafeInteger(oneShotCeiling) && (oneShotCeiling ?? 0) > 0 && messages.length > 0 &&
+    modelId === 'cloud-standard' && cloudRoute.route_profile !== 'contributor' && !showNsfw;
   const chatStatus = !online ? (en ? 'Waiting for connection' : '接続待ち') : quote ? (en ? 'Waiting for storage and training consent' : '保存・学習利用への同意待ち') : streaming ? (en ? 'thinking…' : '考えごとをしている…') : recovery.unresolved ? (en ? 'Checking the send result…' : '送信結果を確認中…')
     : settingsReady && historyReady && modelAvailable ? (en ? 'here with you' : 'そばにいる') : (en ? 'Preparing conversation…' : '会話を準備中…');
   // 11: off detaches the character from this conversation; the id is kept so it can be turned back on.
@@ -1108,7 +1130,9 @@ function ActiveChatSession() {
           <span className="k-kv"><span>{en ? 'Destination' : '送信先'}</span><span>{lastQuote.route.display_name} · {lastQuote.route.upstream || lastQuote.route.provider}{lastQuote.route.upstream && (en ? ` (via ${lastQuote.route.provider})` : `（${lastQuote.route.provider}経由）`)}</span></span>
           <span className="k-kv"><span>{en ? 'Cap this time' : '今回の上限'}</span><span>{lastQuote.max_credits.toLocaleString()} K-Credits</span></span>
         </div>}
-        {lastQuote && !quote && <p className="k-context-hint">{en ? 'No reservation; the actual cost is settled after completion.' : '予約なし・完了後に実費精算します。'}</p>}
+        {lastQuote && !quote && <p className="k-context-hint">{lastQuote.credit_reservation
+          ? (en ? 'Only a saved reply uses credits.' : '返信が保存された場合のみクレジットを消費します。')
+          : (en ? 'No reservation; the actual cost is settled after completion.' : '予約なし・完了後に実費精算します。')}</p>}
       </>}
       summaries={capabilities?.features.summaries && <ConversationContext key={sessionId} sessionId={sessionId} refreshKey={messages.length + (streaming ? 1 : 0)} disabled={mutationLocked} visible={panelDocked||ctxPanel.open} />}
       more={<>
@@ -1427,6 +1451,9 @@ function ActiveChatSession() {
             disabledText={!modelId ? (modelsFailed ? (en ? 'Cannot connect to the server. Check that the app is running.' : 'うまくつながらないみたい…') : (en ? 'Preparing the conversation model…' : 'いま準備運動中…ちょっと待っててね')) : (en ? 'Preparing conversation…' : '会話を準備中…')}
             placeholder={visualNovel ? (!phone ? (en ? 'Click or press Enter for next, or type a reply' : 'クリックかEnterで次へ・入力して返事') : (en ? 'Tap for next, or type a reply' : 'タップで次へ・入力して返事')) : (en ? 'Message' : 'メッセージ')}
           />
+          {canUseOneShot && oneShotCeiling !== undefined && <p className="k-context-hint">{en
+            ? `Up to ${oneShotCeiling.toLocaleString()} credits for a saved reply.`
+            : `返信が保存された場合、最大${oneShotCeiling.toLocaleString()}クレジットを消費します。`}</p>}
           {suggestions && (
             <div className="k-suggest" role="group" aria-labelledby="k-suggest-title">
               <div className="k-suggest__head">

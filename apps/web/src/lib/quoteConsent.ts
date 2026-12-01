@@ -1,8 +1,7 @@
 import { cloudEpoch, subscribeCloudIdentity } from './cloudMode';
 
-export type CloudQuote = {
-  quote_id: string; max_credits: number; expires_in?: number;
-  credit_reservation?: false; safety_screening?: false;
+export type CloudQuoteDisplay = {
+  max_credits: number; credit_reservation?: boolean;
   route: {
     display_name: string; provider: string; upstream?: string; model: string;
     safety?: { enabled: false };
@@ -12,15 +11,26 @@ export type CloudQuote = {
     training?: boolean; training_consent_required?: boolean;
   };
 };
+export type CloudQuote = CloudQuoteDisplay & {
+  quote_id: string; expires_in?: number;
+  credit_reservation?: false; safety_screening?: false;
+};
 export type PendingQuote = CloudQuote & { expiresAt: number; trainingConsent: boolean; providerTrainingConsent?: boolean };
 export type QuoteConfirmation = (quote: CloudQuote, signal: AbortSignal, trainingConsent: boolean) => Promise<boolean>;
 
 export function validCloudQuote(value: unknown): value is CloudQuote {
-  const q = value as CloudQuote | null;
-  return !!q && typeof q.quote_id === 'string' && !!q.quote_id && Number.isSafeInteger(q.max_credits) && q.max_credits >= 0 &&
+  if (!validCloudQuoteDisplay(value)) return false;
+  const q = value as CloudQuote;
+  return typeof q.quote_id === 'string' && !!q.quote_id &&
     (q.credit_reservation === undefined || q.credit_reservation === false) &&
     (q.safety_screening === undefined || q.safety_screening === false) &&
-    (!('expires_in' in q) || typeof q.expires_in === 'number' && Number.isFinite(q.expires_in) && q.expires_in > 0) &&
+    (!('expires_in' in q) || typeof q.expires_in === 'number' && Number.isFinite(q.expires_in) && q.expires_in > 0);
+}
+
+export function validCloudQuoteDisplay(value: unknown): value is CloudQuoteDisplay {
+  const q = value as CloudQuoteDisplay | null;
+  return !!q && Number.isSafeInteger(q.max_credits) && q.max_credits >= 0 &&
+    (q.credit_reservation === undefined || typeof q.credit_reservation === 'boolean') &&
     !!q.route && ['display_name', 'provider', 'model'].every(key => typeof q.route[key as keyof CloudQuote['route']] === 'string' && !!q.route[key as keyof CloudQuote['route']]) &&
     (q.route.upstream === undefined || typeof q.route.upstream === 'string') &&
     ['reasoning_effort', 'privacy_note', 'service_tier'].every(key => {

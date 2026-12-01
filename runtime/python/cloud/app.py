@@ -21,7 +21,7 @@ from .billing import StripeBilling
 from .config import CloudConfig
 from .account_profile import AccountProfile
 from .contracts import PLANS
-from .generation import CloudGenerations, CloudChat, OneShotChat
+from .generation import CloudGenerations, CloudChat, OneShotChat, standard_credit_ceiling
 from .queue import GenerationQueue
 from .safety import declared_sfw
 from .store import CloudStore, CloudError, digest, fingerprint, run_attached_transaction
@@ -551,6 +551,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                     "provider_type": r["provider"],
                     "provider_model": r["model"],
                     "context_length": 32768,
+                    **({"one_shot_max_credits": standard_credit_ceiling(config)} if r["id"] == "cloud-standard" else {}),
                     **{key: r[key] for key in ("available", "unavailable_reason", "upstream", "reasoning_effort",
                         "reasoning_summary_supported", "pricing", "privacy_note", "service_tier", "retains_prompts",
                         "training", "training_consent_required") if key in r},

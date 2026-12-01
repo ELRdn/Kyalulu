@@ -2160,3 +2160,125 @@ Of 58 attempts, 56 saved and settled exactly once and two overflowed cleanly. In
 - The rebuilt candidate package matched 999 worktree sources. Its bundle SHA-256 was `201545d67c4c246965435604bc5215ebd8e22d13f776b60fdc7e4062ec7504af`. The Linux Cloud image used the exact packaged runtime with the rebuilt, pinned dependency layer. The existing verified Next build was reused because this change is Python-only.
 - The workloads, raw aggregates, host snapshots, runner and cleanup results are under `.artifacts/stage2-first-reply/concurrency/`. The bounded stacks used internal networks and loopback Caddy. Only mock providers and fixture accounts were used. Repository defaults remain 2 active / 32 waiting. No staging or production settings changed.
 - Cleanup verified that no Stage 2 containers, networks, volumes or image tags remained. All eight Penpot containers remained up.
+
+### 2026-12-02 · Backend performance loop · round 1
+
+#### Follow-up sends and regeneration
+
+The reviewed baseline `bd58465` already rendered `delta` events from the legacy Cloud stream. On a regular turn it saved settings, resolved and persisted a quote, then started the stream. Both quote and start prepared history, prompt, memory and pricing. The usual Standard send and regeneration with saved settings now use one `POST /api/chat/start/stream` before the first delta. The owned history response supplies the displayed snapshot's revision from the same SQLite read transaction. Recovery obtains the new revision with its existing history read. A changed revision or regeneration target stops the send and preserves the draft for reload.
+
+The client sends the session, generation key, last user message, revision, options and an explicit credit ceiling. The Standard model advertises the ceiling from the configured tariff, maximum prompt bytes, output limit and three-attempt budget. This also fixes a prototype regression found in the survey. The 500-credit opening ceiling rejected a 515-credit legacy quote for a populated session. The final OpenRouter Standard ceiling is 1,160 credits. The hold is the actual prepared cap, with the same wallet, storage and operator budget checks as before. The `quote` SSE event shows that cap and the chosen destination after admission. The existing provider billing semantics apply. The app verifies meta owner, session, generation and model before it renders the stream. It verifies terminal receipt IDs and uses the existing durable recovery and cancellation paths. Regeneration validates the latest assistant and its saved user message and replaces the same assistant row.
+
+The legacy quote path still handles training or Contributor sends, alternative model IDs, BYOK, unsaved settings, first sends without a stored conversation, and older servers that lack the new history or model fields. The official opening fingerprint remains compatible with older receipts. Device and local or paired PC protocols still use their existing endpoints. Sync schemas are unchanged.
+
+#### API survey
+
+The synthetic fixture has 50 chats with 2,004 messages, including one 240-message chat, extractive chapter and arc summaries, 35 saved memories, four personas, two worlds, four general-audience publications, 30 credit grant records and a backup. Checkout and login use fixture transports. Only loopback HTTPS Caddy routed to the Linux Cloud service. Cloud used 0.5 CPU and 288 MiB with the packaged 128-task cap. Next and Relay were present. All eight Penpot containers remained up. The harness recorded elapsed time, status, decoded bytes, response coding, settings call count and elapsed time, YAML parse count and elapsed time, and auth resolver and server time. It recorded no request text or credentials.
+
+The first observation is the first hit to that endpoint in each fresh stack. Earlier requests in the same journey can already have initialized the tenant, warmed the connection, or loaded a shared catalog. First visits share the process and its warmed state within each stack. Within each stack, the following eight requests are the warm samples. The report uses medians and nearest-rank p95. HTTP timings include Caddy and response body transfer, and use a local client without injected network latency. Each arm alternated first in successive blocks. Parallel test execution and the host load snapshots affect low millisecond comparisons.
+
+Three alternating blocks per arm yielded three first and 24 warm samples per row. Here the survey's candidate is the intermediate build with the final chat-list code and the earlier follow-up ceiling. The ceiling and model-advertisement change were measured in the final send run. Host CPU snapshots before the paired survey were 42.0–43.5%. The browser test's preceding samples were 34.2–42.5%. Neither sample measures CPU during an individual request. The decoded sizes use the response body after content coding. The status columns include the expected legacy community gate, empty sync validation response and callback redirect.
+
+| Journey / request | Base first ms | Base warm ms | Candidate first ms | Candidate warm ms | Bytes decoded | HTTP | Measured work or handler path |
+|---|---:|---:|---:|---:|---:|---|---|
+| app status | 20.7/57.0 | 8.7/12.8 | 40.4/42.2 | 8.1/20.7 | 7,422 | 200 | Starts best-effort tenant warm-up. JSON includes route metadata. |
+| capabilities | 10.2/14.1 | 8.3/11.4 | 8.0/16.1 | 8.2/16.0 | 445 | 200 | Static feature projection. |
+| models | 10.8/15.7 | 9.3/10.9 | 7.5/16.8 | 7.9/18.0 | 4,638 | 200 | Builds public routes and model projection. |
+| unified status | 8.3/12.7 | 9.3/10.6 | 8.5/13.8 | 8.1/16.6 | 609 | 200 | Account and offer projection. |
+| preferences | 7.4/10.5 | 7.5/11.2 | 8.1/12.6 | 7.9/14.6 | 2 | 200 | Owner preference read. |
+| profile | 9.3/10.5 | 7.8/11.1 | 8.3/24.0 | 8.1/14.9 | 83 | 200 | Warm owner and profile reads. |
+| discover/catalog signed-in | 18.6/22.8 | 18.5/31.1 | 24.3/40.9 | 20.3/48.4 | 5,860 | 200 | Seven native YAML parses plus tenant library merge. |
+| character detail | 9.0/11.6 | 8.5/10.8 | 12.2/14.8 | 9.0/16.2 | 291 | 200 | Packaged public card lookup. |
+| character opening detail | 7.4/12.3 | 9.2/12.9 | 9.0/13.2 | 8.9/15.6 | 512 | 200 | Packaged card plus opening content. |
+| chat list | 262.9/318.0 | 292.8/389.7 | 20.2/21.3 | 15.9/22.8 | 25,405 | 200 | Measured per-chat settings and YAML work. Batched and reused. |
+| chat history | 11.8/12.6 | 12.1/74.2 | 10.9/14.9 | 11.3/15.0 | 20,138 | 200 | Bounded 50-row page and generation metadata lookup. |
+| chat history with revision | 12.8/85.2 | 11.8/81.5 | 14.6/26.9 | 15.1/25.3 | 20,138–20,224 | 200 | Adds transactional full-context digest on candidate. |
+| chat settings | 8.5/24.9 | 9.5/14.1 | 13.4/18.6 | 11.5/17.3 | 157 | 200 | Session then global settings fallback. |
+| summary/context | 41.9/46.1 | 20.1/23.7 | 55.2/58.9 | 21.0/38.4 | 56,264 | 200 | Full revision digest and source-linked summaries. |
+| memory chat settings | 19.3/26.3 | 15.9/26.2 | 25.5/27.3 | 14.6/30.1 | 81 | 200 | Session settings and scope lookup. |
+| memory list | 12.5/17.5 | 11.9/20.5 | 10.2/20.1 | 11.4/30.0 | 19,340 | 200 | Scope rows and provenance serialization. |
+| memory scopes | 8.8/12.4 | 9.1/11.0 | 9.0/20.0 | 10.5/32.9 | 113 | 200 | Owner scope aggregation. |
+| profile and credits | 12.9/13.7 | 11.3/13.1 | 13.6/19.5 | 13.7/86.8 | 17,319–17,328 | 200 | Wallet, account, route, storage and sync reads. |
+| personas | 11.7/12.8 | 8.7/10.3 | 11.8/24.1 | 9.4/19.3 | 1,380 | 200 | Native YAML plus tenant creator records. |
+| worlds | 9.6/10.4 | 8.1/9.8 | 8.3/13.7 | 9.4/16.4 | 902 | 200 | Native YAML plus tenant creator records. |
+| library | 8.4/8.7 | 8.0/8.8 | 11.8/13.7 | 9.6/12.9 | 12 | 200 | Tenant library projection. Empty portable library in this fixture. |
+| creator list | 8.6/9.6 | 8.3/12.6 | 11.1/12.7 | 9.8/13.6 | 1,075 | 200 | Latest persona asset versions. |
+| creator detail | 9.5/11.8 | 8.8/16.3 | 10.7/14.0 | 10.5/13.5 | 553 | 200 | One asset and its version list. |
+| publications mine | 11.8/18.4 | 11.9/20.7 | 15.4/18.0 | 14.5/20.0 | 2,701 | 200 | Owner moderation list and events. |
+| publications discover | 11.3/20.7 | 11.8/21.6 | 11.5/31.0 | 12.0/19.2 | 6,584 | 200 | Three approved general works. Viewer checks. |
+| publication detail | 11.3/16.4 | 11.1/19.7 | 9.9/14.3 | 10.3/14.9 | 546 | 200 | One approved work and its review check. |
+| community legacy gate | 8.1/12.8 | 7.7/14.0 | 7.5/11.6 | 7.0/11.4 | 80 | 503 | Legacy community disabled under unified routing. |
+| sync status | 10.4/15.4 | 8.7/14.4 | 8.8/14.8 | 8.1/12.6 | 43 | 200 | Workspace revision and mode. |
+| sync devices | 8.2/12.3 | 7.6/13.9 | 9.4/10.4 | 9.6/13.0 | 14 | 200 | Device registrations. Empty before enrollment here. |
+| sync runtime consent | 8.2/13.3 | 9.0/12.8 | 8.2/10.9 | 8.5/12.1 | 45 | 200 | Owner consent read. |
+| sync pull | 26.3/31.2 | 8.6/13.9 | 21.7/36.5 | 9.5/15.9 | 42 | 200 | No changes before selection. Populated pull measured separately. |
+| sync snapshot export | 42.8/79.5 | 76.6/102.7 | 45.1/114.3 | 85.0/108.7 | 1,119,658 | 200 | Whole-workspace scan and serialization. Gzip on wire. |
+| backup list | 8.2/40.3 | 8.0/12.8 | 9.6/9.9 | 9.0/12.3 | 14 | 200 | Existing backup metadata. |
+| manual export | 33.4/57.2 | 68.3/93.7 | 36.0/57.9 | 72.5/183.2 | 41,270–41,353 | 200 | Owner-locked validated backup and ZIP work. |
+| branch | 98.3/116.6 | 70.8/143.6 | 98.3/264.4 | 86.9/131.7 | 56 | 200 | Transactional copy and summary update. |
+| edit | 39.5/94.4 | 74.4/103.2 | 81.2/177.6 | 71.4/129.8 | 20 | 200 | Invalidation, truncation and summary rebuilding. |
+| sync empty push | 8.2/10.5 | 8.7/14.4 | 11.1/12.3 | 9.0/13.0 | 58 | 400 | Invalid empty batch. Valid direction timings below. |
+| checkout mock | 52.4/101.9 | 60.5/108.8 | 113.6/147.3 | 57.5/98.5 | 45 | 200 | Hold and customer/checkout request to Stripe fixture. |
+| billing portal mock | 10.7/12.7 | 8.6/14.1 | 10.8/11.6 | 9.9/11.7 | 44 | 200 | Mock Stripe request using existing customer. |
+| profile with mock auth recheck | 39.4/75.9 | 32.4/350.2 | 54.8/67.2 | 37.6/355.1 | 83 | 200 | Revalidates and writes checked timestamp. |
+| profile with mock auth refresh | 39.4/47.9 | 30.7/940.1 | 34.0/37.4 | 32.8/339.4 | 83 | 200 | Rotates session token and verifies owner. |
+| eligibility | 15.9/30.3 | 7.0/9.2 | 22.2/34.9 | 7.4/15.4 | 314 | 200 | Signed fixture eligibility ticket. |
+| mock login email | 28.9/29.9 | 27.1/49.3 | 45.4/109.8 | 34.7/59.8 | 13 | 200 | PKCE and OTP request to auth fixture. |
+| mock email callback | 109.6/184.4 | 91.5/337.0 | 181.9/394.8 | 106.9/215.2 | 0 | 303 | Mock token exchange, owner verification and session write. |
+
+The separate valid sync run enabled runtime selection consent and pushed a synthetic two-message general conversation from the device protocol. It then pulled the change list and fetched the selected entity body. It used one fresh sample and four repeats per arm, measured under the same Cloud limits. A first-only entry gives the single observation twice to retain the format.
+
+| Sync request | Base first ms | Base warm ms | Final first ms | Final warm ms | Bytes decoded |
+|---|---|---|---|---|---|
+| sync selection consent | 200.1/200.1 | — | 89.2/89.2 | — | 44–44 |
+| device→Cloud push | 59.9/59.9 | 65.4/88.5 | 49.6/49.6 | 46.0/63.5 | 175–175 |
+| Cloud→device pull | 14.1/14.1 | 17.1/18.5 | 12.4/12.4 | 9.5/13.0 | 554–2606 |
+| Cloud entity body | 11.4/11.4 | 14.0/21.6 | 6.9/6.9 | 8.7/9.5 | 512–512 |
+
+#### Ranked findings and retained changes
+
+1. Standard append and regeneration carried two serial pre-stream requests. Removing unchanged-settings writes and separate quote preparation eliminates both on the common Cloud route. A server-confirmed history or generation conflict preserves the draft. Manual or automatic settings changes invalidate the old history revision and refresh it from the server. Settings changes in flight can still take the legacy path.
+2. Chat list caused 50 settings calls and 50 YAML loads for 50 conversations. The fix reads settings in the history list transaction and reuses identities within that request. It preserves the per-session and global fallback, versioned library bindings, previews, ordering and sync markers. The output length and rendering contract are unchanged.
+3. The legacy sync snapshot serializes a large aggregate and was the largest measured decoded payload. Caddy already uses gzip for that JSON. The next priority is to profile capture, serialization and transfer with actually modified, selected entities, then measure the existing segmented sync path. No legacy sync contract change was included.
+4. Editing, branching and backup/export do real storage work and have lower journey frequency than the chat list. Rebuilding source-linked summaries and export packaging are candidate spans. The survey did not isolate a safe targeted reduction worth shipping.
+5. The standard discover request still parses seven catalog YAML files. It is lower impact on this catalog than chat-list repetition. Test a cache keyed by packaged file identity on a larger catalog before changing shared filesystem behaviour. No private HTTP cache rules changed.
+6. Auth revalidation and refresh spent most of their measured time inside the auth resolver. Warm auth without revalidation is small in the fixture. Keep revocation and owner checks intact. Measure provider-network latency and session read concurrency before considering any auth change. The fixture does not establish real upstream latency.
+
+The warm chat-list p50/p95 improved from **292.8/389.7 ms** to **15.9/22.8 ms**. Settings calls fell from 50 to zero and YAML loads fell from 50 to one. Before the change, the settings calls consumed 148.6/205.3 ms and YAML parsing consumed 110.1/167.4 ms. These times are p50/p95 for the corresponding within-request probe sums. The server-only timings, status counts, actual resource caps and host samples are in the raw evidence.
+
+#### Every-turn timings
+
+The same Next chat route exercised the shared editor in Chromium. Each fresh stack ran one active visit at a time. Two interleaved blocks gave four visits per arm, mock and action. The instant provider waits 120 ms and returns one reply. The paced provider waits 600 ms then emits 300 pieces 25 ms apart, with 8.075 s programmed production time. Baseline and final both use these mocks through Caddy. Timing starts at the UI click. An animation-frame observer records the first new assistant text and then the return of its actions after stream completion and verified recovery. The completion column includes that recovery. The client used loopback without injected WAN latency. At this sample size p95 equals the maximum, so use these as descriptive timings.
+
+| Mock | Action | Build | n | First delta ms | Complete ms |
+|---|---|---|---:|---:|---:|
+| instant | append | baseline | 4 | 360.6/370.1 | 447.0/570.5 |
+| instant | append | candidate | 4 | 265.1/336.3 | 414.9/543.1 |
+| instant | regenerate | baseline | 4 | 507.2/712.7 | 674.5/861.4 |
+| instant | regenerate | candidate | 4 | 250.7/313.5 | 389.0/443.4 |
+| paced | append | baseline | 4 | 880.0/1278.1 | 8594.4/9013.7 |
+| paced | append | candidate | 4 | 735.6/771.8 | 8453.0/8582.4 |
+| paced | regenerate | baseline | 4 | 822.8/846.0 | 8583.2/8673.4 |
+| paced | regenerate | candidate | 4 | 740.2/802.8 | 8479.5/8510.8 |
+
+The browser observed one settings PUT, one quote POST and one stream POST on every baseline action. The final editor dispatched one start-stream POST per action. Both still run their existing read-side recovery after the terminal reply. All 32 browser actions produced exactly one settled operation with zero holds. Each append added one user and one assistant row. Regeneration kept the same row count and replaced the latest assistant. The independent API pass stops its clock when the client receives the first delta or `done`. It excludes browser render and status/history recovery.
+
+| Mock | Action | Build | n | First delta ms | Complete ms |
+|---|---|---|---:|---:|---:|
+| instant | append | baseline | 4 | 296.8/1367.6 | 365.0/1516.3 |
+| instant | append | candidate | 4 | 221.7/326.2 | 294.1/536.2 |
+| instant | regenerate | baseline | 4 | 324.8/386.1 | 417.0/477.6 |
+| instant | regenerate | candidate | 4 | 203.1/249.2 | 285.6/325.5 |
+| paced | append | baseline | 4 | 774.1/788.0 | 8517.2/8713.9 |
+| paced | append | candidate | 4 | 682.4/695.3 | 8452.0/9633.4 |
+| paced | regenerate | baseline | 4 | 778.6/810.6 | 8605.6/8820.0 |
+| paced | regenerate | candidate | 4 | 673.2/935.6 | 8512.7/8795.7 |
+
+#### Verification
+
+- Passed `pnpm typecheck`, 1,970 Vitest cases across 107 files, and the final Cloud, runtime and release pytest selection (285 passed in 232.29s (0:03:52)).
+- Passed workflow browser scripts for generation commits, Cloud login and target switch, commercial UI, unified entry, history mutation, device generation lock, device target switch, and paired PC via Relay. The generation commit, target switch and commercial scripts also passed a final rerun.
+- Passed the rebuilt Linux route-wave and rollback checks, offline upgrade and recovery, and streamed account switch. The account-switch rehearsal preserved the original owner's draft and saved reply while withholding them from the other account. The paired per-turn run verified history and exactly-once credit settlement on both builds.
+- The archived baseline and final candidate each verified 999 source files. Baseline archive `8a6dff2e88f6a1c6e9bd40560cb3202287d55b46d6a21097e129d64273343951`. Final candidate archive `b5df6eb4a2bfca43657a9353fc9bceea2147ff7201c9f05fde8074399099c48f`. Packages used the pinned dependency layers available on the local host.
+- No changes to production, staging or frozen sync schema. Mock traffic stayed local. Full raw timings, batch checks and measurement drivers are in `.artifacts/stage2-first-reply/round1/`.
+- Cleanup confirmed zero Stage 2 Docker containers, volumes, networks or image tags. The eight Penpot containers remained up.
