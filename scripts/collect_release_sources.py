@@ -365,6 +365,8 @@ FILES = (
     "tests/test_cloud_cost_review.py",
     "tests/test_cloud_download_conflict.py",
     "tests/test_cloud_guest.py",
+    "tests/test_cloud_generation_queue.py",
+    "tests/test_cloud_one_shot.py",
     "tests/test_online_release_relay.py",
     "tests/test_online_rollout_probe.py",
     "tests/test_online_route_groups.py",
