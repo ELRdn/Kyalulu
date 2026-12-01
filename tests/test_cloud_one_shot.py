@@ -204,6 +204,15 @@ async def test_preview_failure_preserves_atomic_opening_and_accounts_once(tmp_pa
         path = CloudStorageContext.for_owner(app.state.store.config.root / "tenants", owner).directory / "data.db"
         with closing(sqlite3.connect(path)) as db:
             assert db.execute("SELECT count(*) FROM session_settings WHERE session_id=?", (sid,)).fetchone()[0] == 0
+        # These reads can observe committed state during a reply. A new snapshot
+        # has to wait for a clean generation state, so return its 409 promptly.
+        for route in ("/api/chat/sessions", "/api/chat/history", "/api/cloud/profile"):
+            result = await asyncio.wait_for(api.get(route), 2)
+            assert result.status_code == 200
+        result = await asyncio.wait_for(api.get("/api/cloud/sync/snapshot"), 2)
+        assert result.status_code == 409 and result.json()["code"] == "stop_generation_before_sync"
+        result = await asyncio.wait_for(api.post("/api/cloud/sync/transfers", json={"direction": "download"}), 2)
+        assert result.status_code == 409 and result.json()["code"] == "stop_generation_before_sync"
         if failure == "cancel":
             result = await api.post(f"/api/chat/generations/{gen}/cancel", params={"session_id": sid})
             assert result.json()["status"] == "cancelled"

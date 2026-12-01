@@ -749,6 +749,41 @@ async def test_queue_fairness_and_cancelled_waiters(concurrency):
 
 
 @pytest.mark.asyncio
+async def test_download_page_retains_an_hour_without_a_write_per_read(config, monkeypatch):
+    from python.cloud import transfers as paged
+
+    store = CloudStore(config)
+    owner = account(store)
+    context = CloudStorageContext.for_owner(config.root / "tenants", owner)
+    with storage_context(context):
+        await storage.init_db()
+    path = context.directory / "data.db"
+    with paged.connection(path) as db:
+        db.execute("INSERT INTO chat_history(session_id,role,content) VALUES('chat','user','fixture')")
+    transfers = paged.Transfers(store, SyncService(store))
+    transfer = transfers.download(owner, path, None)["transfer_id"]
+    expires = transfers.inspect(owner, transfer)["expires"]
+    now = expires - paged.TTL - 1
+    monkeypatch.setattr(paged.time, "time", lambda: now)
+
+    saved = transfers.page(owner, transfer, 0)
+    assert transfers.page(owner, transfer, 0) == saved
+    assert transfers.inspect(owner, transfer)["expires"] == expires
+    now += 2
+    with pytest.raises(CloudError, match="transfer_page_not_found"):
+        transfers.page(owner, transfer, 100)
+    assert transfers.inspect(owner, transfer)["expires"] == expires
+    assert transfers.page(owner, transfer, 0) == saved
+    new_expiry = now + paged.TTL + paged.DOWNLOAD_RENEWAL_INTERVAL
+    assert transfers.inspect(owner, transfer)["expires"] == new_expiry
+    now += paged.TTL - 1
+    assert transfers.page(owner, transfer, 0) == saved
+    now = transfers.inspect(owner, transfer)["expires"]
+    with pytest.raises(CloudError, match="transfer_expired"):
+        transfers.page(owner, transfer, 0)
+
+
+@pytest.mark.asyncio
 async def test_large_paged_sync_atomic_commit_and_selected_adoption(config):
     import sqlite3
     from python.cloud.transfers import Transfers, apply_download

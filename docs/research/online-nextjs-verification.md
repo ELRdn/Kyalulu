@@ -2550,3 +2550,167 @@ The largest cold image wins are already captured. Startup and long-chat renderin
 - The separate legacy `e2e_unified_pwa` driver times out on the quiet app status control on both the baseline and final. An exploratory fixture update reached the offline WebP check and then hit a tutorial overlay in the broader script. The exploratory edits were removed. Final package checks passed the two-shell portrait and per-panel request smoke test, WebP and PNG offline delivery, installed-worker upgrade, offline chat reload, outbox and draft preservation, retained assets and rollback.
 - The final Linux rollout first caught a stale `next.config.ts` inherited by the local repack fixture. After copying the exact packaged config into the test image, the rehearsal passed checksum, route waves, SSR, keyboard/draft, proxy rollback and companion recovery checks. Two paced mock journeys passed send, settlement, recovery and account switch on the final verified build.
 - Safe request metadata, the harness, sync phase traces and verification outputs are under `.artifacts/stage2-first-reply/round3/`. No staging, production or real provider calls. Docker cleanup removed all Stage 2 containers, networks, volumes and tagged images. All eight Penpot containers remained running.
+
+### 2026-12-02 · Backend performance loop · round 4
+
+Round 4 starts at `42d96bb`. The packaged baseline and retained build ran through loopback Caddy with Cloud at 0.5 CPU and 288 MiB. The fixture has 50 chats and 2,004 messages, including a 240-message conversation, summaries, memory and creator data. Chromium used 393×852 at DPR 2 with 4× CPU throttling, 75 ms added latency, 500 kB/s down and 125 kB/s up. Desktop used 1280×900 at DPR 1 without shaping. Fresh contexts and immediate reloads separate cold and warm HTTP cache. The screen runs used three alternating blocks with service workers disabled. For n=3, the empirical p95 is the maximum. The tap proxy times a neutral tap to the second animation frame. Bytes are encoded network bytes including response overhead. Penpot stayed running. One host sample showed its backend at 2.82 GiB and 0.3% CPU, and PostgreSQL at 129 MiB and 4.4% CPU.
+
+#### Findings and changes
+
+1. **Next account gate.** In a representative baseline mobile Home trace, the shell scripts finished at about 545 ms, the dynamic Runtime loaded in two waves beginning at 778 and 1,177 ms, and status started at 1,336 ms. `ScreenClient` now starts just the same-origin, no-store status request while the Cloud Runtime downloads. `Runtime` passes the one-use response to the existing `RuntimeGate`, which still verifies the owner, applies delivery flags and opens access to private reads. Explicit non-Cloud destinations and opening recovery use their existing checks. Target changes, tab events, auth invalidation, teardown and timeout discard the borrowed response. A two-owner delayed-response test observed one status request normally and two after invalidation. All nine downstream API calls in each case began after the check and carried the verified owner. Cold Next status moved 0.52–0.64 s earlier on the four Runtime screens. Warm useful paint improved by 50–65 ms. Cold useful paint was mixed in the final blocks after the remaining route chunks loaded. The initial screen trial had larger cold gains and the desktop samples also show host variation.
+2. **Chat rendering.** The normal Cloud API sends the latest 50 display rows of this 240-message chat. Revision calculation still covers the full history. A diagnostic request for all 240 increased Markdown nodes from 25 to 120. Cold mobile useful paint on the diagnostic control took about 2.95–2.98 s, and warm paint took 1.80–2.10 s. The trial left text in the DOM and used CSS containment for all but the last 20 rows. Chromium find could reach the oldest row. Shaped cold paint did not improve consistently and layout took an extra 104–126 ms at the diagnostic p50. Removed the containment trial. Retained memoization of unchanged assistant message bodies. Draft input and streamed replies can update without rerendering each stored Markdown body. Message order, IDs, search, editing, scroll and generation context continue to use the existing history and DOM.
+3. **Sync page expiry.** The pre-optimization worker opened the transfer DB twice and committed encrypted metadata on every GET. A near-expiry trial removed writes but would shorten the documented one-hour retry window. The retained implementation rounds the durable download lease up by at most 60 seconds and renews only when a valid page would otherwise have less than one hour left. It checks expiry, readiness, owner path and source revision inside the existing control-store transaction. One transfer connection reads metadata and payload. Missing or invalid pages never renew the lease. Upload timing and frozen schemas are unchanged. The GET still runs in a worker without an owner lock. The eight-page read median fell by 96 ms, with no expiry writes in 128 measured page reads. Capture time and compressed payload were steady. Tests cover retry before and after renewal, expiry, invalid page, account isolation and erasure.
+4. **Character detail and worker.** Chromium attributed the cold Vite CLS of 0.062 to the hero image changing its box from y=150 and height=150 to y=0 and height=300. The hero now anchors the image to the fixed-size frame before image metadata arrives. Next detail uses a separate SSR composer. In one warm control, the 768w WebP started at 123 ms and got a 304 at 238 ms. The document had started responding at 100 ms. The revalidation cost was about 115 ms including the 75 ms link delay, and it transferred only headers. Left public ETag policy in place. For the isolated worker install trial, the same packaged shell and integrity hashes ran with and without the nine WebPs, in alternating fresh browser contexts. The nine entries add 273,848 bytes. The control and full workers reached ready in about 2.1–2.3 s. DevTools shaping applied to the page target. Independent worker fetches may bypass that shaping, so this establishes the byte cost and local activation time. Constrained-link activation cost remains unproven.
+5. **Same-account contention.** At the first delta from a mock with 600 ms to the first token and 300 pieces at 25 ms, requests ran concurrently for the same owner. Chat list, history, settings, profile, context, backups, sync head and ready pages completed while generation continued. New legacy snapshot requests waited for the remaining 7.7–7.9 s. The snapshot endpoints now check the tenant pending receipt before queuing on an already-held owner lock and reply with `stop_generation_before_sync`. They still recheck under the lock or inside the read transaction before taking a snapshot. The legacy local client displays a retry-after-reply message and leaves the sync baseline alone. The baseline prepare request in this fixture used an existing ready transfer, so its 409 signaled a duplicate transfer. The fast 409 describes the pending generation. Catching the busy state does not speed up a successful snapshot. Manual ZIP export still waits and produces a consistent archive.
+
+#### Cloud owner-lock audit
+
+| Call sites | What the lock protects and what changed |
+| --- | --- |
+| Tenant initialization and background backups | DB identity, migration and recovery, and consistent backup assets. Initialized tenants already skip the lock for ordinary reads. |
+| Quote, generation admission and provider job | Quote inputs, reservation and reply settlement share the tenant lifecycle. Cancellation uses the generation record and does not queue behind the provider. Releasing the provider lock or admitting additional same-owner writes requires a separate lifecycle audit. |
+| Community work publish and comment | Tenant library revision, screening and retry sequencing. These routes use the legacy community mode. Publish and comment replay could use independent transactional replay checks if their usage justifies it. |
+| Legacy snapshot GET, transfer begin | Avoided provider-duration waiting when a durable pending receipt is present. Snapshot capture, transfer creation and revision checks still serialize against mutations. |
+| Legacy snapshot push/delete, upload page, commit, transfer delete | Protect transfer validation, commit/CAS, erasure and cleanup. Download page instead uses the control-store revision fence. |
+| Manual ZIP export and restore | Archive must agree with referenced asset files. Restore replaces DB state and advances the workspace revision. The archive remained the measured read behind the provider. |
+| Wrapped core routes | Only non-safe methods acquire the owner lock. They enforce pending-generation rules, screening, storage quota and revision publication. |
+| Unified entity transfers, auth | Entity begin/append/commit use a separate owner transfer mutex. Part downloads do not take it. Auth serializes refresh by session key to protect refresh-token rotation. Neither uses the provider job mutex. |
+
+
+#### Mobile screens
+
+| Shell | Screen | Cache | n | Status start ms | Useful ms p50/p95 | LCP ms p50/p95 | CLS | Tap proxy ms | Wire kB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| next | character | cold | 3/3 | 966 → 963 | 1123/1131 → 1106/1155 | 648/652 → 644/656 | 0.000 → 0.000 | 42 → 43 | 317.0 → 317.3 |
+| next | character | warm | 3/3 | 363 → 383 | 511/626 → 528/560 | 256/416 → 264/304 | 0.000 → 0.000 | 43 → 43 | 8.0 → 8.0 |
+| next | discover | cold | 3/3 | 1298 → 775 | 1797/1898 → 1839/1844 | 1900/1960 → 1896/1916 | 0.002 → 0.002 | 42 → 43 | 409.8 → 410.1 |
+| next | discover | warm | 3/3 | 451 → 384 | 732/860 → 677/697 | 820/936 → 768/792 | 0.000 → 0.000 | 43 → 44 | 30.0 → 30.6 |
+| next | home | cold | 3/3 | 1291 → 770 | 1798/1845 → 1807/1822 | 2060/2108 → 2064/2108 | 0.002 → 0.002 | 42 → 43 | 469.8 → 470.1 |
+| next | home | warm | 3/3 | 437 → 374 | 703/748 → 653/686 | 800/832 → 732/768 | 0.000 → 0.000 | 42 → 43 | 53.5 → 53.9 |
+| next | long chat | cold | 3/3 | 1372 → 795 | 2445/2764 → 2540/2626 | 2420/2436 → 2180/2276 | 0.003 → 0.003 | 43 → 43 | 442.5 → 442.9 |
+| next | long chat | warm | 3/3 | 460 → 374 | 912/1077 → 853/876 | 888/1048 → 612/812 | 0.003 → 0.003 | 41 → 43 | 33.8 → 33.9 |
+| next | profile | cold | 3/3 | 1402 → 760 | 1920/1981 → 1870/1914 | 2052/2112 → 2020/2024 | 0.000 → 0.000 | 42 → 44 | 401.1 → 401.6 |
+| next | profile | warm | 3/3 | 452 → 374 | 744/812 → 679/1167 | 868/936 → 804/1320 | 0.000 → 0.181 | 44 → 45 | 52.8 → 53.3 |
+| vite | character | cold | 3/3 | 1337 → 1380 | 1851/2062 → 1890/1928 | 1904/2076 → 1928/1960 | 0.062 → 0.000 | 43 → 41 | 471.3 → 471.3 |
+| vite | character | warm | 3/3 | 342 → 353 | 600/637 → 619/631 | 680/716 → 700/712 | 0.000 → 0.000 | 44 → 44 | 28.6 → 28.6 |
+| vite | discover | cold | 3/3 | 1354 → 1372 | 1828/1846 → 1830/1882 | 1908/1936 → 1928/1968 | 0.000 → 0.000 | 42 → 43 | 469.1 → 469.1 |
+| vite | discover | warm | 3/3 | 344 → 349 | 613/660 → 619/656 | 704/748 → 720/736 | 0.000 → 0.000 | 44 → 43 | 28.7 → 28.7 |
+| vite | home | cold | 3/3 | 1447 → 1515 | 1815/1878 → 1934/1941 | 2088/2128 → 2164/2184 | 0.000 → 0.000 | 42 → 41 | 529.9 → 530.0 |
+| vite | home | warm | 3/3 | 358 → 351 | 630/634 → 628/631 | 732/736 → 720/720 | 0.000 → 0.000 | 42 → 44 | 51.6 → 51.6 |
+| vite | long chat | cold | 3/3 | 1454 → 1447 | 2498/2514 → 2553/2571 | 2480/2488 → 1444/2540 | 0.003 → 0.003 | 42 → 40 | 408.2 → 408.2 |
+| vite | long chat | warm | 3/3 | 350 → 355 | 821/843 → 824/860 | 816/840 → 820/856 | 0.000 → 0.000 | 43 → 40 | 31.2 → 31.2 |
+| vite | profile | cold | 3/3 | 1439 → 1447 | 1825/1855 → 1854/2427 | 1436/1448 → 1440/1900 | 0.000 → 0.000 | 44 → 42 | 423.0 → 423.1 |
+| vite | profile | warm | 3/3 | 338 → 351 | 611/611 → 628/1099 | 348/352 → 352/552 | 0.000 → 0.000 | 45 → 43 | 50.9 → 50.9 |
+
+#### Desktop screens
+
+| Shell | Screen | Cache | n | Status start ms | Useful ms p50/p95 | LCP ms p50/p95 | CLS | Tap proxy ms | Wire kB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| next | character | cold | 3/3 | 100 → 99 | 133/143 → 126/190 | 84/108 → 108/112 | 0.000 → 0.000 | 30 → 30 | 275.1 → 275.5 |
+| next | character | warm | 3/3 | 51 → 51 | 80/95 → 79/111 | 56/56 → 56/64 | 0.000 → 0.000 | 31 → 30 | 8.0 → 8.0 |
+| next | discover | cold | 3/3 | 317 → 83 | 400/408 → 405/432 | 428/440 → 412/460 | 0.001 → 0.001 | 31 → 30 | 409.8 → 410.1 |
+| next | discover | warm | 3/3 | 315 → 56 | 363/379 → 362/378 | 372/376 → 356/392 | 0.001 → 0.001 | 30 → 30 | 30.1 → 30.6 |
+| next | home | cold | 3/3 | 319 → 88 | 399/399 → 400/861 | 412/416 → 424/956 | 0.002 → 0.002 | 31 → 29 | 469.7 → 470.1 |
+| next | home | warm | 3/3 | 308 → 50 | 365/366 → 366/482 | 368/380 → 368/580 | 0.002 → 0.002 | 30 → 31 | 53.4 → 53.9 |
+| next | long chat | cold | 3/3 | 319 → 83 | 532/552 → 531/547 | 844/852 → 848/852 | 0.025 → 0.030 | 30 → 30 | 442.5 → 442.9 |
+| next | long chat | warm | 3/3 | 307 → 48 | 398/416 → 390/420 | 704/720 → 688/720 | 0.030 → 0.023 | 30 → 30 | 33.7 → 33.9 |
+| next | profile | cold | 3/3 | 320 → 77 | 398/421 → 412/447 | 420/444 → 436/444 | 0.001 → 0.001 | 30 → 31 | 401.1 → 401.6 |
+| next | profile | warm | 3/3 | 310 → 47 | 378/379 → 362/362 | 372/376 → 356/376 | 0.001 → 0.001 | 32 → 31 | 52.8 → 53.3 |
+| vite | character | cold | 3/3 | 103 → 125 | 183/197 → 202/216 | 192/212 → 220/232 | 0.000 → 0.000 | 30 → 30 | 471.2 → 471.3 |
+| vite | character | warm | 3/3 | 32 → 32 | 81/97 → 97/111 | 96/100 → 92/112 | 0.000 → 0.000 | 30 → 31 | 28.6 → 28.6 |
+| vite | discover | cold | 3/3 | 96 → 102 | 181/214 → 190/296 | 204/224 → 200/316 | 0.000 → 0.000 | 30 → 31 | 469.0 → 469.1 |
+| vite | discover | warm | 3/3 | 38 → 31 | 95/180 → 79/100 | 92/176 → 104/112 | 0.000 → 0.000 | 31 → 30 | 28.7 → 28.7 |
+| vite | home | cold | 3/3 | 116 → 110 | 176/213 → 169/940 | 200/228 → 188/1140 | 0.000 → 0.000 | 31 → 31 | 529.9 → 529.9 |
+| vite | home | warm | 3/3 | 32 → 31 | 81/98 → 80/152 | 84/100 → 84/180 | 0.000 → 0.000 | 30 → 30 | 51.6 → 51.6 |
+| vite | long chat | cold | 3/3 | 79 → 99 | 302/330 → 288/366 | 616/640 → 604/672 | 0.030 → 0.025 | 30 → 30 | 408.1 → 408.2 |
+| vite | long chat | warm | 3/3 | 34 → 32 | 104/107 → 115/130 | 120/136 → 420/436 | 0.016 → 0.021 | 29 → 30 | 31.2 → 31.2 |
+| vite | profile | cold | 3/3 | 113 → 68 | 214/215 → 184/209 | 176/240 → 188/192 | 0.000 → 0.000 | 31 → 31 | 423.0 → 423.1 |
+| vite | profile | warm | 3/3 | 30 → 29 | 95/96 → 94/95 | 88/104 → 88/88 | 0.000 → 0.000 | 31 → 31 | 50.9 → 50.9 |
+
+#### Normal 50 displayed messages
+
+| Profile | Shell | Cache | n | Useful ms | Long tasks ms | Script ms | Layout ms | Markdown nodes |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| desktop | next | cold | 3/3 | 532 → 531 | 113 → 113 | 118 → 114 | 126 → 122 | 25 → 25 |
+| desktop | next | warm | 3/3 | 398 → 390 | 0 → 0 | 66 → 74 | 10 → 10 | 25 → 25 |
+| desktop | vite | cold | 3/3 | 302 → 288 | 101 → 99 | 88 → 87 | 141 → 143 | 25 → 25 |
+| desktop | vite | warm | 3/3 | 104 → 115 | 0 → 0 | 50 → 49 | 9 → 11 | 25 → 25 |
+| mobile | next | cold | 3/3 | 2445 → 2540 | 1019 → 1121 | 708 → 796 | 658 → 701 | 25 → 25 |
+| mobile | next | warm | 3/3 | 912 → 853 | 278 → 248 | 399 → 420 | 53 → 52 | 25 → 25 |
+| mobile | vite | cold | 3/3 | 2498 → 2553 | 1181 → 1218 | 530 → 536 | 792 → 801 | 25 → 25 |
+| mobile | vite | warm | 3/3 | 821 → 824 | 80 → 66 | 290 → 292 | 54 → 53 | 25 → 25 |
+
+#### Diagnostic 240 displayed messages, CSS trial
+
+| Profile | Shell | Cache | n | Useful ms | Long tasks ms | Script ms | Layout ms | Markdown nodes |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| desktop | next | cold | 2/2 | 609 → 601 | 124 → 112 | 176 → 169 | 152 → 167 | 120 → 120 |
+| desktop | next | warm | 2/2 | 588 → 440 | 0 → 0 | 150 → 147 | 30 → 47 | 120 → 120 |
+| desktop | vite | cold | 2/2 | 350 → 351 | 133 → 102 | 136 → 136 | 153 → 177 | 120 → 120 |
+| desktop | vite | warm | 2/2 | 189 → 231 | 0 → 0 | 82 → 94 | 39 → 52 | 120 → 120 |
+| mobile | next | cold | 2/2 | 2976 → 2970 | 1464 → 1352 | 1048 → 1068 | 859 → 985 | 120 → 120 |
+| mobile | next | warm | 2/2 | 2099 → 1996 | 532 → 432 | 837 → 830 | 160 → 266 | 120 → 120 |
+| mobile | vite | cold | 2/2 | 2949 → 2974 | 1474 → 1491 | 700 → 830 | 975 → 1079 | 120 → 120 |
+| mobile | vite | warm | 2/2 | 1796 → 1758 | 345 → 274 | 546 → 567 | 183 → 266 | 120 → 120 |
+
+#### Sync timing
+
+| Selection | n | Capture p50/p95 ms | Pages p50/p95 ms | Total p50/p95 ms | Page commit and close p50 ms | Page expiry writes | Wire kB p50 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Workspace, 8 pages | 16/16 | 132/172 → 132/176 | 185/200 → 89/102 | 321/348 → 222/266 | 90.5 → 0.3 | 128 → 0 | 41.8 → 41.8 |
+| Long chat, 5 pages | 16/16 | 103/125 → 104/128 | 109/119 → 45/50 | 214/229 → 149/173 | 59.5 → 0.1 | 80 → 0 | 8.8 → 8.9 |
+
+#### Same-owner requests at first streamed delta
+
+| Request | n | Response p50/max ms | HTTP baseline → final |
+| --- | ---: | ---: | ---: |
+| backups | 3/3 | 59/109 → 62/75 | 200 → 200 |
+| chat list | 3/3 | 119/152 → 120/120 | 200 → 200 |
+| context | 3/3 | 141/179 → 136/173 | 200 → 200 |
+| export | 3/3 | 7766/7858 → 7789/7907 | 200 → 200 |
+| history | 3/3 | 119/152 → 121/153 | 200 → 200 |
+| legacy sync | 3/3 | 7742/7876 → 86/89 | 200 → 409 |
+| prepare sync | 3/3 | 7739/7871 → 81/85 | 409 → 409 |
+| profile | 3/3 | 100/143 → 100/112 | 200 → 200 |
+| ready sync page | 3/3 | 82/108 → 81/85 | 200 → 200 |
+| settings | 3/3 | 99/134 → 101/104 | 200 → 200 |
+| status | 3/3 | 88/90 → 80/94 | 200 → 200 |
+| sync head | 3/3 | 60/110 → 67/77 | 200 → 200 |
+
+#### Cold worker installs
+
+| Worker | n | Active ms p50/max | Entries | WebP bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 5 | 2278/2308 | 200 | 0 |
+| Full | 5 | 2147/2301 | 209 | 273848 |
+
+#### Typing in the retained chat
+
+These are cumulative Chromium main-thread measurements across 24 input events in the normal 50-row display. The table shows cold and warm medians from three visits each. The test used the same existing unsent editor and checked all 24 characters arrived.
+
+| Profile | Shell | Cache | Task ms | Script ms |
+| --- | --- | --- | ---: | ---: |
+| Mobile | Next | Cold | 2109 → 897 | 1527 → 670 |
+| Mobile | Next | Warm | 2063 → 853 | 1486 → 618 |
+| Mobile | Vite | Cold | 2004 → 846 | 1395 → 598 |
+| Mobile | Vite | Warm | 1838 → 802 | 1230 → 544 |
+| Desktop | Next | Cold | 388 → 165 | 252 → 102 |
+| Desktop | Next | Warm | 335 → 166 | 207 → 100 |
+| Desktop | Vite | Cold | 342 → 153 | 210 → 86 |
+| Desktop | Vite | Warm | 330 → 146 | 191 → 82 |
+
+#### Verification
+
+- Passed `pnpm typecheck`, 1,970 web Vitest tests in 107 files, and 331 pytest tests including `test_release_sources.py`. The focused expiry, pending-stream and local retry cases passed (6 cases). Tests were added to three existing allowlisted files. The sync oracles were unchanged.
+- Passed the workflow browser scripts `e2e_unified_entry`, `e2e_cloud_login`, `e2e_cloud_target_switch`, `e2e_runtime_sync_language`, `e2e_publications`, `e2e_offline_cache`, `e2e_commercial_ui`, `e2e_history_mutations`, `e2e_device_history_pages`, `e2e_device_generation_lock`, `e2e_device_target_switch`, `e2e_sync_selection`, `e2e_generation_commits`, `e2e_runtime_download`, `e2e_device_branches`, `e2e_sync_staging`, `e2e_sync_branch_ack`, `e2e_sync_receive_projection`, `e2e_sync_incoming` and `e2e_outbox_stream`. The last five used their workflow invocation with `--accept-current-source`. The retained build also passed a rerun of Cloud target switching, offline cache, history mutations and all 84 generation-commit cases.
+- Verified the source archive and exact Next build against the packaged candidate and recovery images. Passed Linux Caddy rollout, proxy rollback, companion recovery and two paced send/settlement/account-switch journeys. Packaged smoke passed both frontend portrait validators, the deferred persona read and offline WebP and PNG delivery. The installed-worker Linux rehearsal failed initially during its first worker install. Chromium reported `Cache.put()` failing, and all 82 expected recovery payloads matched their hashes through Caddy. With the disposable browser profile moved from the nearly full workspace drive to the system temp volume, the same release pair passed installation, upgrade, offline reload, retained chunk recovery and worker rollback. History, draft and outbox were preserved. This establishes a passing retry on the temp volume. The underlying browser storage failure was not isolated further.
+- Evidence is under `.artifacts/stage2-first-reply/round4/`. The retained candidate and recovery packages are in `round4-verified/`. Tests used local stacks, synthetic accounts and mock inference. Docker cleanup confirmed no Stage 2 containers, networks, volumes or tagged images remained. All eight Penpot containers stayed running.
+
+#### Round 5
+
+1. **Mobile long-chat startup.** Measure Markdown parsing and route evaluation independently, including the first real scroll and editing an older message. The normal cold shared route still takes about 2.5 s. A smaller initial row count is worth pursuing only with an accessible way to find and open older history.
+2. **Next cold shell and profile stability.** Profile the post-status interval and route-specific JavaScript bytes. The status request already runs in parallel. Resolve the profile menu shift, which can still reach 0.181 when account statistics arrive after the menu. Use the existing same-origin account check before mounting private content.
+3. **Export during generation.** If this overlap is common, try a committed SQLite snapshot with an independently pinned asset set. A single paced stream presently delays export by about 7.8 s. This requires demonstrating that asset deletion, workspace erasure and restore still produce a consistent archive.
+4. **Warm portrait and PWA costs.** The remaining portrait validation is one shaped round trip. Investigate release-versioned public paths or worker installation only if device measurements show that this delay matters. Retain the offline integrity and fallback behaviour.
+
+Another focused round can still improve mobile chat opening and profile stability. The remaining sync and imagery work has smaller measured gains and does not warrant a broad optimization pass.

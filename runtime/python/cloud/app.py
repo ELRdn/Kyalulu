@@ -153,14 +153,14 @@ def create_app(config=None, *, transport=None, ad_provider=None):
 
         task.add_done_callback(enqueue)
 
-    async def pending():
+    async def pending(code="stop_generation_before_editing"):
         import aiosqlite
 
         async with aiosqlite.connect(get_db_path(storage.DB_PATH)) as db:
             if await (
                 await db.execute("SELECT 1 FROM generations WHERE status='pending'")
             ).fetchone():
-                raise CloudError("stop_generation_before_editing", 409)
+                raise CloudError(code, 409)
 
     async def screen(owner, value, images=(), *, allow_assets=False):
         declared_sfw(value, allow_assets=allow_assets and config.image_storage_enabled)
@@ -733,7 +733,11 @@ def create_app(config=None, *, transport=None, ad_provider=None):
     @app.get("/api/cloud/sync/snapshot")
     async def sync_export(request: Request):
         owner = request.state.owner
-        async with locks.setdefault(owner, asyncio.Lock()):
+        lock = locks.setdefault(owner, asyncio.Lock())
+        if lock.locked():
+            # The snapshot already rejects pending generations. Check before waiting for the provider.
+            await pending("stop_generation_before_sync")
+        async with lock:
             selected = request.query_params.getlist("session") or None
             path = get_db_path(storage.DB_PATH)
 
@@ -818,8 +822,12 @@ def create_app(config=None, *, transport=None, ad_provider=None):
     @app.post("/api/cloud/sync/transfers")
     async def transfer_begin(request: Request):
         owner, body = request.state.owner, await request.json()
-        async with locks.setdefault(owner, asyncio.Lock()):
-            await pending()
+        lock = locks.setdefault(owner, asyncio.Lock())
+        if lock.locked():
+            # Reject a busy snapshot without waiting for the provider.
+            await pending("stop_generation_before_sync")
+        async with lock:
+            await pending("stop_generation_before_sync")
             selected = body.get("selected_sessions")
             path = get_db_path(storage.DB_PATH)
             if body.get("direction") == "download":

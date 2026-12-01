@@ -1,6 +1,6 @@
 import { connectionScope } from '../lib/remoteStore';
 import { chatCompletedAnalytics, chatReopenedAnalytics } from '../lib/analytics';
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   fetchHistory,
@@ -107,9 +107,9 @@ function DeferredMarkdown(props: MessageContentProps) {
   </Suspense>;
 }
 
-function MessageContent(props: MessageContentProps) {
+const MessageContent = memo(function MessageContent(props: MessageContentProps) {
   return <MessageLayout {...props} Markdown={DeferredMarkdown} />;
-}
+});
 
 function settingsSnapshot(settings: SessionSettings) {
   return JSON.stringify([settings.session_id, settings.system_prompt, settings.temperature,

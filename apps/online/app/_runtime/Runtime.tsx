@@ -35,8 +35,9 @@ function onFragmentChange(listener: () => void) {
   };
 }
 
-export default function Runtime({ path, opening, pending, onReady }: {
+export default function Runtime({ path, opening, pending, onReady, takeInitialStatus }: {
   path: ScreenPath; opening?: CharacterOpening; pending: ReactNode; onReady: (ready: boolean) => void;
+  takeInitialStatus: () => Promise<Response | undefined> | undefined;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -101,7 +102,7 @@ export default function Runtime({ path, opening, pending, onReady }: {
   }, [router, path]);
 
   if (!ready || target === 'device' || target === 'local') return null;
-  const runtime = <RuntimeGate pending={pending}><Routes><Route element={<AppShell />}>
+  const runtime = <RuntimeGate pending={pending} takeInitialStatus={target === 'cloud' ? takeInitialStatus : undefined}><Routes><Route element={<AppShell />}>
     <Route path={path} element={View ? <ScreenView path={path} View={View} opening={opening} pending={pending} /> : pending} />
   </Route></Routes></RuntimeGate>;
   return <Router navigator={navigator} location={{

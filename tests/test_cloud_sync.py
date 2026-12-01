@@ -3,6 +3,8 @@
 import json
 import sqlite3
 
+import httpx
+
 import pytest
 from starlette.requests import Request
 
@@ -27,6 +29,20 @@ def local(tmp_path, monkeypatch):
              "token": "device-a", "origin": "https://cloud.test", "image_consent": False}
     cloud_sync.save_config(value)
     return value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", [cloud_sync.push, cloud_sync.adopt])
+async def test_cloud_generation_busy_does_not_report_an_adoption_conflict(local, monkeypatch, action):
+    transport = httpx.MockTransport(
+        lambda req: httpx.Response(409, json={"error": "stop_generation_before_sync"})
+    )
+    client = httpx.AsyncClient
+    monkeypatch.setattr(cloud_sync.httpx, "AsyncClient", lambda **kwargs: client(transport=transport, **kwargs))
+    result = await action()
+    assert result.status_code == 409
+    assert json.loads(result.body) == {"retry_after_generation": True, "error": "stop_generation_before_sync"}
+    assert cloud_sync.read_config() == local
 
 
 @pytest.mark.asyncio

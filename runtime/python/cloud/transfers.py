@@ -35,6 +35,9 @@ PAGE_BYTES = 2_000_000
 ROW_BYTES = 50_000
 SYNC_IMAGE_BYTES = 1_000_000  # One verified image fits one bounded encrypted page.
 TTL = 3600
+# Round the durable download lease up by one minute. Valid retries retain
+# at least a full TTL after a read, without rewriting the lease on each page.
+DOWNLOAD_RENEWAL_INTERVAL = 60
 
 
 @contextmanager
@@ -389,7 +392,7 @@ class Transfers:
                 for index, page in enumerate(snapshot_pages(path, selected, row_bytes=PAGE_BYTES - 512, include_assets=True)):
                     self._insert_page(db, meta, index, page, fingerprint(page), capacity)
                 meta["ready"] = True
-                meta["expires"] = time.time() + TTL
+                meta["expires"] = time.time() + TTL + DOWNLOAD_RENEWAL_INTERVAL
                 self.update_meta(db, meta)
             return dict(transfer_id=transfer, pages=meta["next"], **revision)
         except BaseException:
@@ -399,21 +402,28 @@ class Transfers:
     def page(self, owner, transfer, index):
         if type(index) is not int or index < 0:
             raise CloudError("invalid_transfer_page")
-        meta = self.inspect(owner, transfer)
-        if meta["direction"] != "download" or not meta["ready"]:
-            raise CloudError("transfer_not_ready", 409)
+        file = self.file(owner, transfer)
         # Hold the control lock through the read so an erasure cannot race a stale page.
+        # It also serializes concurrent download renewals.
         with self.store.transaction() as control:
-            head = control.execute("SELECT revision,deleted FROM sync_heads WHERE owner=? AND id='workspace'", (owner,)).fetchone()
-            if (head[0] if head else 0) != meta["revision"] or (head and head[1]):
-                raise CloudError("transfer_source_changed_restart_download", 409)
-            with connection(self.file(owner, transfer)) as db:
+            if not file.exists():
+                raise CloudError("transfer_not_found", 404)
+            with connection(file) as db:
+                meta = self.meta(db)
+                if meta["direction"] != "download" or not meta["ready"]:
+                    raise CloudError("transfer_not_ready", 409)
+                head = control.execute("SELECT revision,deleted FROM sync_heads WHERE owner=? AND id='workspace'", (owner,)).fetchone()
+                if (head[0] if head else 0) != meta["revision"] or (head and head[1]):
+                    raise CloudError("transfer_source_changed_restart_download", 409)
                 row = db.execute("SELECT payload FROM pages WHERE seq=?", (index,)).fetchone()
-                meta["expires"] = time.time() + TTL
-                self.update_meta(db, meta)
-            if not row:
-                raise CloudError("transfer_page_not_found", 404)
-            return json.loads(self.store.decrypt(row[0]))
+                if not row:
+                    raise CloudError("transfer_page_not_found", 404)
+                page = json.loads(self.store.decrypt(row[0]))
+                now = time.time()
+                if meta["expires"] < now + TTL:
+                    meta["expires"] = now + TTL + DOWNLOAD_RENEWAL_INTERVAL
+                    self.update_meta(db, meta)
+                return page
 
     def snapshot(self, owner, transfer):
         file = self.file(owner, transfer)

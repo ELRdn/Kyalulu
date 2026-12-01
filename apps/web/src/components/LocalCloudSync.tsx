@@ -10,7 +10,15 @@ export default function LocalCloudSync() {
   async function call(path:string,body?:unknown,method='POST') {
     const response=await apiFetch('/api/local/cloud'+path,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
     const result=await response.json();
-    if(!response.ok){if(result.conflict)setConflict(true);throw Error(result.error || result.detail || `HTTP ${response.status}`);}return result;
+    if (!response.ok) {
+      if (result.retry_after_generation) {
+        setConflict(false);
+        throw Error(en ? 'Wait for the reply to finish, then retry sync.' : '返事の保存後に同期をやり直してください。');
+      }
+      if (result.conflict) setConflict(true);
+      throw Error(result.error || result.detail || `HTTP ${response.status}`);
+    }
+    return result;
   }
   useEffect(()=>{void call('',undefined,'GET').then(value=>{setSettings(value);setMode(value.mode);setSelected(value.selected.join(','));}).catch(()=>{});},[]);
   if(!settings)return null;
