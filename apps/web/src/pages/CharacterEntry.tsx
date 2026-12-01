@@ -273,7 +273,7 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
   return (
     <div className="k-plot">
       <div className="k-plot-hero">
-        {portrait ? <RuntimeImage src={portrait} alt={name} /> : <span className="k-char-card__initial" aria-hidden="true">{name.trim().charAt(0)}</span>}
+        {portrait ? <RuntimeImage src={portrait} alt={name} sizes="(min-width: 1200px) 440px, (max-width: 640px) 100vw, 640px" loading="eager" fetchPriority="high" /> : <span className="k-char-card__initial" aria-hidden="true">{name.trim().charAt(0)}</span>}
       </div>
 
       <header className="k-plot-bar">
@@ -363,7 +363,7 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
               <div className="k-plot-recs">
                 {recommendations.map((c) => (
                   <Link key={c.id} to={`/characters/${encodeURIComponent(c.id)}`} className="k-plot-rec" onClick={() => setDetailsOpen(false)}>
-                    <span className="k-plot-rec__art">{c.portrait_url ? <RuntimeImage src={c.portrait_url} alt="" /> : <span className="k-char-card__initial">{c.display_name.trim().charAt(0)}</span>}</span>
+                    <span className="k-plot-rec__art">{c.portrait_url ? <RuntimeImage src={c.portrait_url} alt="" sizes="132px" loading="lazy" /> : <span className="k-char-card__initial">{c.display_name.trim().charAt(0)}</span>}</span>
                     <span className="k-plot-rec__name">{c.display_name}</span>
                   </Link>
                 ))}

@@ -8,6 +8,7 @@ export default function CharacterCard({
   displayName,
   hook,
   portraitUrl,
+  priority = false,
 }: {
   id: string;
   displayName: string;
@@ -15,12 +16,14 @@ export default function CharacterCard({
   creator?: string;
   tags?: string[];
   portraitUrl?: string | null;
+  priority?: boolean;
   talks?: number;
 }) {
   return (
     <Link to={`/characters/${encodeURIComponent(id)}`} className="k-media-card k-char-card">
       <div className="k-media-card__art">
-        {portraitUrl ? <RuntimeImage src={portraitUrl} alt="" loading="lazy" className="k-media-card__img" />
+        {portraitUrl ? <RuntimeImage src={portraitUrl} alt="" loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined}
+          sizes="(max-width: 767px) calc((100vw - 47px) / 2), 250px" className="k-media-card__img" />
           : <span className="k-char-card__initial" aria-hidden="true">{displayName.trim().charAt(0)}</span>}
       </div>
       <div className="k-media-card__body">

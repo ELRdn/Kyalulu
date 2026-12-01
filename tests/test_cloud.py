@@ -873,6 +873,17 @@ async def test_sync_pages_screened_replay_and_export_without_secrets(config):
             route + "/commit", json={"pages": 1, "chain": first.json()["chain"]}
         )
         assert committed.status_code == 200, committed.text
+        download = await client.post("/api/cloud/sync/transfers", json={
+            "direction": "download", "selected_sessions": ["a"],
+        })
+        assert download.status_code == 200
+        receipt = download.json()
+        assert receipt["revision"] == 1 and receipt["pages"] > 0
+        path = f"/api/cloud/sync/transfers/{receipt['transfer_id']}/pages"
+        assert (await client.get(f"{path}/0")).json() == page
+        assert (await client.get(f"{path}/{receipt['pages']}")).status_code == 404
+        async with await client_for(app, account(app.state.store)) as other:
+            assert (await other.get(f"{path}/0")).status_code == 404
         export = await client.get("/api/cloud/export")
         assert export.status_code == 200
         with zipfile.ZipFile(io.BytesIO(export.content)) as archive:

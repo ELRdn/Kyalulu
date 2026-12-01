@@ -16,6 +16,7 @@ const config: NextConfig = {
       'import.meta.env.VITE_UNIFIED_APP': JSON.stringify('1'),
       'import.meta.env.VITE_RELAY_ORIGIN': JSON.stringify(relay),
       'import.meta.env.DEV': JSON.stringify(dev),
+      'import.meta.env.KYALULU_RESPONSIVE_PORTRAITS': JSON.stringify(!dev),
       'import.meta.env.PROD': JSON.stringify(!dev),
     }));
     configuration.module.rules.push({ test: /\.wasm$/, resourceQuery: /url/, type: 'asset/resource' });

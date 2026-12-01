@@ -2416,3 +2416,137 @@ The complete legacy snapshot was about 1.12 MB decoded and 41 KB on the wire. Th
 2. Start the first Next Runtime download earlier on the common shell and measure JavaScript work through the status start. Even after the route waterfall fix, cold status usually starts several hundred milliseconds after navigation. Check intent warming and Vite's remaining lazy creator and publications fallback delay separately.
 3. Trace a larger chat with the settings and memory panel open and quantify which ancillary catalog/list reads can wait for intent. Existing fenced history and context are small enough in this fixture that eliminating the transaction fence or changing the API projection is unwarranted.
 4. Break down paged snapshot capture and sequential page reads on larger selected workspaces. Keep the owner and revision checks and frozen sync schemas. Auth refresh and manual export rank lower until a stable run reproduces their tails under realistic delays.
+
+### 2026-12-02 · Backend performance loop · round 3
+
+Baseline `ea2d57c`. The fixture used the round-2 account with 50 chats, 2,004 messages, a 240-message long chat, summaries, memories and creator and publication data. Chromium reached both shells through loopback TLS Caddy, equivalent seeded accounts and the same Cloud cap of 0.5 CPU, 288 MiB and 128 PIDs. Next, Caddy and Relay were present. The eight Penpot containers stayed up. Docker reported 24 logical CPUs and 44.87 GiB. Concurrent checks and Docker load contributed noise to the small timing deltas.
+
+Mobile used a 393 × 852 viewport at DPR 2, CDP latency of 75 ms, 4 Mb/s down, 1 Mb/s up and 4× CPU slowdown. Desktop used 1280 × 900, DPR 1 and no throttling. Cold means a fresh browser context. Warm means a reload in the same context. The browser service worker was blocked for these timings so the warm results expose HTTP caching. Installed-worker checks ran separately. The LCP observer used Chromium's largest-contentful-paint entries. CLS is the largest layout-shift session window excluding recent input. The INP proxy is a neutral tap or click after load to the second animation frame. It measures idle interaction scheduling and cannot stand in for field INP or the cost of a specific application action. Sizes are CDP encoded bytes in decimal kB, including response overhead. A cold page can report text as LCP when an image lands outside the eligible view. Each cell gives baseline → trial. Nearest-rank p95 is the largest sample for n=3.
+
+#### Changes and decisions
+
+1. **Official art.** The three original portraits account for about 3.75 MB on cold Home and Discover. Their last bytes arrived around 9 s on the shaped link. The Vite build generates 128, 384 and 768 px WebP derivatives at quality 80 from the five checked-in PNGs. Home and the detail hero request eager, high-priority art. Discover gives the first card priority, while the other cards, recommendations and avatars use lazy loading. Exact same-origin official paths opt into the sources. The PNG remains the `picture` fallback. Asset names and PNG attribution are unchanged. Next serves the same prebuilt art through Cloud. The packaged Electron renderer keeps its PNG because its build does not produce the derivatives. The three portraits previously precached with the unified and native shells gain integrity entries for their nine WebPs, about 273 kB per worker installation. Their PNGs remain available offline. Cloud gives the approved derivatives the same `public, no-cache`, ETag and Last-Modified handling as the originals. User images keep the existing transport and caching.
+2. **Next startup.** Trialed the existing manifest-backed Runtime script list as document-level classic script preloads. In a representative Home trace, the first Runtime request moved from 820 ms to 123 ms and completed at 486 ms instead of 1,124 ms. The two largest shell scripts moved from finishing at 539 ms to 716 ms. Two additional dependencies still began near 1.2 s, and status started at 1,383 → 1,376 ms. The apparent cold Home median win is driven by one slower control visit. Discover, long chat and profile showed no consistent gain. Removed the added preload. The existing guarded character-to-chat warm-up remains. No private request crossed the account gate.
+3. **Long chat.** A closed panel made 11 API requests on both shells. Its persona list was fetched along with character and world catalogs, and all three results waited for the slowest request. Personas are now fetched when the settings panel or Studio is visible. The deferred result requires a matching scope and Cloud epoch. All 12 final cold and warm visits across both shells used 10 initial requests and fetched the persona list on opening the panel. History, revision, settings and eligibility still load immediately. Characters and worlds still drive the header and chat rail. This removes one secondary read and lets those catalogs update independently. The latency table also includes the effect of serving the chat avatar as a 128 px WebP.
+4. **Paged workspace sync.** Instrumented capture and page reads with monotonic spans inside the Cloud container. A quiet baseline sample gave 141 ms p50 commit/close, 13 ms reading the snapshot, 7 ms encryption and 5 ms fingerprinting at capture. Eight reads spent 91 ms committing expiry refreshes. Capture now writes the existing bounded encrypted pages in one transfer transaction and publishes readiness at commit. The two connections in the profile are initialization and capture. It still validates page sizes, cumulative entitlement limits, asset hashes and the chain. Upload retains its page-by-page validation and replay checks. The download endpoint moves blocking read, expiry refresh and serialization to a worker under the owner lock. It still validates the workspace head under the control-store transaction. Sequential page latency and end-to-end tails remain noisy, and the measured page median rose for the full workspace. No improvement to the page or tail budget is claimed. Neither workspace nor entity-sync schemas changed.
+
+#### Timing runs
+
+The complete-portrait run waited for visible images and all started portrait transfers before the interaction. An initial broad run could stop at Playwright's network-idle event while Chromium's lazy images were still streaming, particularly on Vite. The focused run corrects this before comparing mobile image bytes or LCP. It alternated baseline and verified release across three blocks, with three cold and three warm visits per frontend per screen. The broader run used the same order and sample counts for the other screens and desktop. Its candidate and the subsequent verified release contain identical Vite asset names and worker bytes. Next was rebuilt for a packaging guard and received a separate focused parity check. Rows outside the focused image run keep the original network-idle cutoff. Some Vite chat-list portrait transfers crossed that cutoff, so its cold and warm byte cells do not represent a fully loaded pair.
+
+Next's detail already used the runtime optimizer. At DPR 2 the new static 768 px resource costs about 12 kB more cold and warm LCP rose by 144 ms. It removes the optimizer from the detail path and uses revalidation. Desktop selected the 384 px derivative and transferred fewer bytes. Cold Vite detail LCP improved by about 2.24 s while first usable composer time rose by 239 ms and CLS rose to 0.062. The portrait's earlier paint and the composer are separate measurements. Most warm image routes transferred only cache validation overhead and showed no LCP gain.
+
+The Runtime trial used two alternating blocks, two samples per cache state per screen, with responsive imagery and deferred personas in both arms. The sync comparison used two blocks of eight captures per selection, alternating build order and verifying page counts and decoded message counts. The same Cloud implementation was used for trial and the final release. Full-snapshot and selected-chat results are separate.
+
+#### Shaped mobile imagery, complete portrait transfers
+
+| Frontend | Screen | Cache | n base/final | Portrait kB | Total kB | LCP ms p50/p95 | Useful ms p50 | INP proxy ms | CLS |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| next | home | cold | 3/3 | 3753.3 → 106.2 | 4116.7 → 469.8 | 8996/8996 → 2188/2264 | 1904 → 1983 | 43 → 44 | 0.002 → 0.002 |
+| next | home | warm | 3/3 | 0.1 → 0.1 | 53.5 → 53.8 | 852/864 → 920/960 | 767 → 826 | 43 → 42 | 0.000 → 0.000 |
+| vite | home | cold | 3/3 | 3753.4 → 106.2 | 4176.5 → 529.9 | 9000/9048 → 2132/2164 | 1917 → 1928 | 43 → 42 | 0.000 → 0.000 |
+| vite | home | warm | 3/3 | 0.1 → 0.1 | 51.6 → 51.6 | 736/736 → 752/784 | 636 → 656 | 42 → 41 | 0.000 → 0.000 |
+| next | discover | cold | 3/3 | 3753.3 → 68.3 | 4094.6 → 409.7 | 9176/9316 → 2044/2072 | 1892 → 1966 | 42 → 42 | 0.002 → 0.002 |
+| next | discover | warm | 3/3 | 0.1 → 0.1 | 30.0 → 30.1 | 852/904 → 920/920 | 755 → 831 | 43 → 44 | 0.000 → 0.000 |
+| vite | discover | cold | 3/3 | 3753.4 → 68.3 | 4153.5 → 469.1 | 9248/9256 → 2048/2120 | 1952 → 1992 | 44 → 43 | 0.000 → 0.000 |
+| vite | discover | warm | 3/3 | 0.1 → 0.1 | 28.8 → 28.7 | 752/768 → 752/772 | 656 → 657 | 40 → 41 | 0.000 → 0.000 |
+| next | character | cold | 3/3 | 53.5 → 65.7 | 311.7 → 317.0 | 600/620 → 648/656 | 1139 → 1123 | 43 → 43 | 0.000 → 0.000 |
+| next | character | warm | 3/3 | 0.0 → 0.3 | 8.4 → 8.0 | 136/152 → 280/372 | 533 → 550 | 43 → 44 | 0.000 → 0.000 |
+| vite | character | cold | 3/3 | 1314.9 → 70.6 | 1715.0 → 471.3 | 4392/4432 → 2148/2180 | 1897 → 2136 | 43 → 42 | 0.000 → 0.062 |
+| vite | character | warm | 3/3 | 0.0 → 0.0 | 28.6 → 28.7 | 708/736 → 716/736 | 627 → 645 | 42 → 42 | 0.000 → 0.000 |
+
+#### Shaped mobile, other main screens
+
+| Frontend | Screen | Cache | n base/final | Portrait kB | Total kB | LCP ms p50/p95 | Useful ms p50 | INP proxy ms | CLS |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| next | chat list | cold | 3/3 | 1314.9 → 4.9 | 1683.0 → 373.2 | 2032/2228 → 1996/2048 | 2024 → 1980 | 42 → 42 | 0.000 → 0.000 |
+| next | chat list | warm | 3/3 | 0.0 → 0.0 | 52.4 → 52.4 | 944/1000 → 900/932 | 938 → 900 | 42 → 42 | 0.000 → 0.000 |
+| vite | chat list | cold | 3/3 | 0.0 → 4.9 | 421.8 → 427.3 | 1556/1596 → 1436/1452 | 2110 → 1922 | 40 → 41 | 0.000 → 0.000 |
+| vite | chat list | warm | 3/3 | 1187.4 → 0.0 | 1237.6 → 50.3 | 364/372 → 364/732 | 768 → 776 | 42 → 42 | 0.000 → 0.000 |
+| next | long chat | cold | 3/3 | 1314.9 → 4.9 | 1752.9 → 442.5 | 2556/2864 → 2140/2264 | 2638 → 2414 | 42 → 41 | 0.003 → 0.003 |
+| next | long chat | warm | 3/3 | 0.0 → 0.0 | 34.3 → 33.8 | 1036/1056 → 988/1184 | 1068 → 1016 | 40 → 43 | 0.003 → 0.003 |
+| vite | long chat | cold | 3/3 | 1314.9 → 4.9 | 1718.2 → 408.2 | 1496/2632 → 1476/1476 | 2639 → 2556 | 40 → 42 | 0.003 → 0.015 |
+| vite | long chat | warm | 3/3 | 0.0 → 0.0 | 31.8 → 31.2 | 876/940 → 848/908 | 883 → 857 | 42 → 39 | 0.000 → 0.015 |
+| next | profile | cold | 3/3 | 0.0 → 0.0 | 401.0 → 401.1 | 2184/2192 → 2104/2172 | 2052 → 1970 | 40 → 42 | 0.181 → 0.000 |
+| next | profile | warm | 3/3 | 0.0 → 0.0 | 52.8 → 52.8 | 936/1084 → 868/1304 | 810 → 745 | 43 → 43 | 0.181 → 0.000 |
+| vite | profile | cold | 3/3 | 0.0 → 0.0 | 422.5 → 423.1 | 1540/1612 → 1464/1564 | 2028 → 1868 | 40 → 44 | 0.000 → 0.000 |
+| vite | profile | warm | 3/3 | 0.0 → 0.0 | 50.9 → 50.9 | 368/380 → 352/388 | 646 → 645 | 42 → 44 | 0.000 → 0.000 |
+| next | credits | cold | 3/3 | 0.0 → 0.0 | 377.0 → 377.1 | 2216/2356 → 2092/2404 | 2210 → 2087 | 41 → 40 | 0.000 → 0.000 |
+| next | credits | warm | 3/3 | 0.0 → 0.0 | 28.8 → 28.7 | 880/884 → 884/1008 | 876 → 878 | 40 → 43 | 0.000 → 0.000 |
+| vite | credits | cold | 3/3 | 0.0 → 0.0 | 398.3 → 398.9 | 1480/1612 → 1444/1520 | 1928 → 1838 | 39 → 44 | 0.000 → 0.000 |
+| vite | credits | warm | 3/3 | 0.0 → 0.0 | 26.8 → 26.8 | 396/396 → 348/368 | 697 → 612 | 44 → 45 | 0.000 → 0.000 |
+| next | creator | cold | 3/3 | 0.0 → 0.0 | 428.2 → 428.3 | 1476/1500 → 1480/2492 | 1944 → 1895 | 42 → 43 | 0.000 → 0.000 |
+| next | creator | warm | 3/3 | 0.0 → 0.0 | 28.1 → 28.2 | 568/584 → 508/860 | 734 → 656 | 42 → 43 | 0.000 → 0.000 |
+| vite | creator | cold | 3/3 | 0.0 → 0.0 | 439.6 → 440.2 | 1532/1608 → 1444/1660 | 2104 → 2012 | 36 → 43 | 0.000 → 0.000 |
+| vite | creator | warm | 3/3 | 0.0 → 0.0 | 26.3 → 26.3 | 356/404 → 352/440 | 845 → 812 | 42 → 40 | 0.000 → 0.000 |
+| next | personas | cold | 3/3 | 0.0 → 0.0 | 341.4 → 341.5 | 1952/1996 → 1836/1848 | 1948 → 1831 | 44 → 43 | 0.000 → 0.000 |
+| next | personas | warm | 3/3 | 0.0 → 0.0 | 26.5 → 26.5 | 860/2856 → 736/808 | 861 → 745 | 43 → 43 | 0.000 → 0.000 |
+| vite | personas | cold | 3/3 | 0.0 → 0.0 | 404.3 → 404.9 | 1520/1552 → 1492/1632 | 2146 → 2110 | 40 → 42 | 0.000 → 0.000 |
+| vite | personas | warm | 3/3 | 0.0 → 0.0 | 24.6 → 24.6 | 352/364 → 360/372 | 912 → 928 | 44 → 43 | 0.000 → 0.000 |
+| next | publication review | cold | 3/3 | 0.0 → 0.0 | 338.8 → 338.6 | 1948/2012 → 1828/1852 | 1947 → 1827 | 41 → 44 | 0.000 → 0.000 |
+| next | publication review | warm | 3/3 | 0.0 → 0.0 | 27.1 → 27.1 | 748/868 → 724/728 | 747 → 727 | 44 → 42 | 0.000 → 0.000 |
+| vite | publication review | cold | 3/3 | 0.0 → 0.0 | 403.3 → 403.9 | 1504/1584 → 1436/1456 | 2149 → 2047 | 41 → 44 | 0.000 → 0.000 |
+| vite | publication review | warm | 3/3 | 0.0 → 0.0 | 25.2 → 25.2 | 352/356 → 348/348 | 910 → 912 | 42 → 44 | 0.000 → 0.000 |
+| next | approved works | cold | 3/3 | 0.0 → 0.0 | 339.2 → 339.1 | 272/280 → 268/268 | 1988 → 1793 | 44 → 41 | 0.002 → 0.002 |
+| next | approved works | warm | 3/3 | 0.0 → 0.0 | 27.0 → 26.9 | 144/224 → 140/160 | 761 → 713 | 43 → 42 | 0.000 → 0.000 |
+| vite | approved works | cold | 3/3 | 0.0 → 0.0 | 401.6 → 402.2 | 1488/1532 → 1436/1440 | 2111 → 2017 | 39 → 44 | 0.000 → 0.000 |
+| vite | approved works | warm | 3/3 | 0.0 → 0.0 | 24.8 → 24.8 | 376/412 → 348/352 | 943 → 912 | 43 → 44 | 0.000 → 0.000 |
+
+#### Desktop comparison
+
+| Frontend | Screen | Cache | n base/final | Portrait kB | Total kB | LCP ms p50/p95 | Useful ms p50 | INP proxy ms | CLS |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| next | home | cold | 3/3 | 3753.3 → 106.2 | 4116.6 → 469.7 | 436/436 → 420/440 | 409 → 395 | 31 → 30 | 0.002 → 0.002 |
+| next | home | warm | 3/3 | 0.1 → 0.1 | 53.4 → 53.5 | 376/376 → 364/368 | 366 → 362 | 29 → 31 | 0.002 → 0.002 |
+| vite | home | cold | 3/3 | 3753.3 → 106.2 | 4176.4 → 529.9 | 212/216 → 204/216 | 184 → 183 | 30 → 30 | 0.000 → 0.000 |
+| vite | home | warm | 3/3 | 0.1 → 0.1 | 51.6 → 51.6 | 104/108 → 100/100 | 79 → 84 | 30 → 31 | 0.000 → 0.000 |
+| next | discover | cold | 3/3 | 3753.4 → 68.3 | 4094.6 → 409.7 | 448/448 → 404/420 | 406 → 398 | 30 → 31 | 0.001 → 0.001 |
+| next | discover | warm | 3/3 | 0.1 → 0.1 | 30.0 → 30.0 | 384/392 → 356/360 | 365 → 362 | 31 → 31 | 0.001 → 0.001 |
+| vite | discover | cold | 3/3 | 3753.3 → 68.3 | 4153.5 → 469.0 | 240/252 → 188/204 | 201 → 171 | 30 → 30 | 0.000 → 0.000 |
+| vite | discover | warm | 3/3 | 0.1 → 0.1 | 28.7 → 28.7 | 92/116 → 92/108 | 83 → 96 | 30 → 31 | 0.000 → 0.000 |
+| next | character | cold | 3/3 | 40.9 → 23.9 | 299.1 → 275.2 | 120/124 → 100/104 | 156 → 134 | 30 → 31 | 0.000 → 0.000 |
+| next | character | warm | 3/3 | 0.0 → 0.4 | 8.3 → 8.0 | 60/72 → 60/60 | 95 → 95 | 31 → 29 | 0.000 → 0.000 |
+| vite | character | cold | 3/3 | 1314.9 → 70.5 | 1715.0 → 471.3 | 208/240 → 208/224 | 184 → 191 | 31 → 31 | 0.000 → 0.065 |
+| vite | character | warm | 3/3 | 0.0 → 0.0 | 28.6 → 28.6 | 100/120 → 100/100 | 95 → 95 | 30 → 30 | 0.000 → 0.000 |
+| next | long chat | cold | 3/3 | 1314.9 → 4.9 | 1752.9 → 442.5 | 856/856 → 828/848 | 537 → 530 | 29 → 29 | 0.031 → 0.030 |
+| next | long chat | warm | 3/3 | 0.0 → 0.0 | 34.3 → 33.8 | 416/776 → 424/704 | 383 → 382 | 30 → 30 | 0.017 → 0.022 |
+| vite | long chat | cold | 3/3 | 1314.9 → 4.9 | 1718.2 → 408.2 | 652/720 → 624/664 | 332 → 324 | 30 → 30 | 0.030 → 0.025 |
+| vite | long chat | warm | 3/3 | 0.0 → 0.0 | 31.7 → 31.2 | 404/436 → 440/636 | 115 → 116 | 30 → 29 | 0.029 → 0.026 |
+
+#### Mobile Runtime preload trial
+
+| Screen | Cache | Document to status (ms) | Useful paint (ms) | Long task time (ms) |
+|---|---|---:|---:|---:|
+| home | cold | 1710 → 1383 | 2349 → 1933 | 989 → 581 |
+| home | warm | 488 → 513 | 784 → 797 | 195 → 198 |
+| discover | cold | 1379 → 1562 | 1963 → 2199 | 532 → 627 |
+| discover | warm | 518 → 642 | 812 → 972 | 204 → 230 |
+| long chat | cold | 1420 → 1660 | 2581 → 3141 | 1177 → 1626 |
+| long chat | warm | 543 → 525 | 1006 → 996 | 366 → 413 |
+| profile | cold | 1419 → 1525 | 1993 → 2086 | 480 → 462 |
+| profile | warm | 556 → 604 | 852 → 903 | 211 → 188 |
+
+#### Paged sync, through Caddy
+
+| Selection | n base/trial | Capture ms p50/p95 | Pages ms p50/p95 | Capture + pages ms p50/p95 | Capture SQLite commit/close p50 | Wire kB p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| Workspace, 8 pages | 16/16 | 339.2/556.4 → 255.8/612.9 | 243.7/376.4 → 313.7/563.7 | 618.8/932.8 → 593.5/1176.5 | 197.8 → 60.0 | 41.9 → 41.9 |
+| Long chat, 5 pages | 16/16 | 349.7/606.6 → 175.2/1215.0 | 174.4/318.4 → 149.8/667.9 | 504.8/857.2 → 347.6/1593.8 | 197.9 → 47.3 | 8.8 → 8.9 |
+
+#### What is left
+
+1. **Next first-use JavaScript.** Split out a smaller account/status gate and let route code download while it runs. Keep history and private account reads behind the account check. The mobile trace still shows roughly 1.4 s to the first status request on most cold Next screens. Avoid blanket high-priority preloads.
+2. **Large chat render and scroll.** The mobile long chat still took about 2.5–2.7 s to show stored messages. The 240-message route incurred roughly 1.2 s of long-task time in the preload control. Profile Markdown and message layout with a lightweight initial history window and keep the revision fence and full context for generation. The initial persona read is gone. History, settings, models and the chat rail still have first-view consumers.
+3. **Sync page expiry writes.** Test less frequent durable expiry renewal and cheaper page framing, with concurrent erasure, retry and retention coverage. Capture has a measured commit reduction, and the eight sequential reads still cost hundreds of milliseconds. Auth refresh and ZIP export tails remain lower priority until they repeat under a realistic upstream delay.
+4. **Remaining layout changes and worker install cost.** Track the signed-in profile's occasional layout shift and the Vite detail LCP element change. Check worker installation concurrently with imagery on a constrained link. Explore whether the installed app can keep a small validated fallback for browsers without WebP. Avoid trading offline compatibility for a smaller install.
+
+The largest cold image wins are already captured. Startup and long-chat rendering still leave several hundred milliseconds of user-visible opportunity. On warm image routes, further file compression in isolation is likely to return less.
+
+#### Verification
+
+- Passed `pnpm typecheck`, 1,970 web Vitest tests across 107 files, and the Electron renderer build. The final packaged Vite output has the same hashed assets and worker inventory as the measured paired build. The final Next shell was checked again through Caddy and the exact package and container artifacts were verified.
+- Passed targeted official portrait cache validation and paged sync cases. Passed 312 Cloud, account, one-shot, queue, accounting, parity, models, memory, portable-runtime and release tests, including `tests/test_release_sources.py`. Download coverage checks the stored page, nonexistent index and access from a different owner. The existing large paged test exercises revision invalidation. The extended tests were already in the release source allowlist.
+- Passed workflow browser scripts `e2e_unified_entry`, `e2e_cloud_login`, `e2e_cloud_target_switch`, `e2e_runtime_sync_language`, `e2e_publications`, `e2e_offline_cache`, `e2e_commercial_ui`, `e2e_history_mutations`, `e2e_device_history_pages`, `e2e_device_generation_lock`, `e2e_device_target_switch`, `e2e_sync_selection` and `e2e_generation_commits` (84 cases).
+- The separate legacy `e2e_unified_pwa` driver times out on the quiet app status control on both the baseline and final. An exploratory fixture update reached the offline WebP check and then hit a tutorial overlay in the broader script. The exploratory edits were removed. Final package checks passed the two-shell portrait and per-panel request smoke test, WebP and PNG offline delivery, installed-worker upgrade, offline chat reload, outbox and draft preservation, retained assets and rollback.
+- The final Linux rollout first caught a stale `next.config.ts` inherited by the local repack fixture. After copying the exact packaged config into the test image, the rehearsal passed checksum, route waves, SSR, keyboard/draft, proxy rollback and companion recovery checks. Two paced mock journeys passed send, settlement, recovery and account switch on the final verified build.
+- Safe request metadata, the harness, sync phase traces and verification outputs are under `.artifacts/stage2-first-reply/round3/`. No staging, production or real provider calls. Docker cleanup removed all Stage 2 containers, networks, volumes and tagged images. All eight Penpot containers remained running.

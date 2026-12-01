@@ -5,7 +5,7 @@
 }
 body { margin: 0; }
 .online-character { max-width: 42rem; margin: 0 auto; padding: 1.25rem; }
-.online-character article > img { display: block; width: min(100%, 24rem); aspect-ratio: 1; object-fit: cover; border-radius: 1rem; }
+.online-character article > picture > img { display: block; width: min(100%, 24rem); aspect-ratio: 1; object-fit: cover; border-radius: 1rem; }
 .online-character a { color: inherit; text-underline-offset: .2em; }
 .online-character a:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
 .online-character form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-bottom: 1rem; }

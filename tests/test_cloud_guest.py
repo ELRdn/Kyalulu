@@ -38,7 +38,9 @@ async def test_static_release_cache_policy(isolated):
     vite = "assets/main-BCaWoXho.js"
     vite_css = "assets/main-Cw0aS2uH.css"
     portrait = "icons/mocha-1.png"
-    for path in (chunk, stylesheet, stable, vite, vite_css, portrait, "assets/runtime.js",
+    derivative = "icons/mocha-1-384.webp"
+    other_webp = "icons/other-384.webp"
+    for path in (chunk, stylesheet, stable, vite, vite_css, portrait, derivative, other_webp, "assets/runtime.js",
                  "icons/icon-192.png", "index.html", "404.html", "sw.js"):
         target = web / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -49,12 +51,12 @@ async def test_static_release_cache_policy(isolated):
         for path, policy in ((chunk, policy), (stylesheet, policy),
                              (vite, "public, max-age=31536000, immutable"),
                              (vite_css, "public, max-age=31536000, immutable"),
-                             (portrait, "public, no-cache")):
+                             (portrait, "public, no-cache"), (derivative, "public, no-cache")):
             response = await c.get("/" + path)
             assert response.status_code == 200 and response.headers["cache-control"] == policy
             validated = await c.get("/" + path, headers={"If-None-Match": response.headers["etag"]})
             assert validated.status_code == 304 and validated.headers["cache-control"] == policy
-        for path in (stable, "sw.js", "index.html", "assets/runtime.js", "icons/icon-192.png",
+        for path in (stable, other_webp, "sw.js", "index.html", "assets/runtime.js", "icons/icon-192.png",
                      "assets/missing-BCaWoXho.js", "_next/static/chunks/missing-12d624d4f851b009.js"):
             response = await c.get("/" + path)
             assert "no-store" in response.headers["cache-control"]

@@ -353,32 +353,26 @@ class Transfers:
                 return
             if index != meta["next"] or meta["ready"]:
                 raise CloudError("transfer_page_order", 409)
-            size = len(json.dumps(page, ensure_ascii=False).encode())
             capacity = self.store.entitlements(owner).storage_bytes
             if self.root == 'entity-transfers' and meta['direction'].startswith('app-download:'):
                 capacity = max(capacity, meta.get('download_size', 0))
-            if (
-                size > PAGE_BYTES
-                or meta["size"] + size > capacity * 2
-            ):
-                raise CloudError("transfer_too_large", 413)
-            db.execute(
-                "INSERT INTO pages VALUES(?,?,?,?,?)",
-                (
-                    index,
-                    page["table"],
-                    len(page["rows"]),
-                    hashed,
-                    self.store.encrypt(json.dumps(page)),
-                ),
-            )
-            for key in page.get("assets", {}):
-                db.execute("INSERT INTO asset_index VALUES(?,?)", (key, index))
-            meta["next"] += 1
-            meta["size"] += size
-            meta["chain"] = hashlib.sha256((meta["chain"] + hashed).encode()).hexdigest()
+            self._insert_page(db, meta, index, page, hashed, capacity)
             meta["expires"] = time.time() + TTL
             self.update_meta(db, meta)
+
+    def _insert_page(self, db, meta, index, page, hashed, capacity):
+        size = len(json.dumps(page, ensure_ascii=False).encode())
+        if size > PAGE_BYTES or meta["size"] + size > capacity * 2:
+            raise CloudError("transfer_too_large", 413)
+        db.execute(
+            "INSERT INTO pages VALUES(?,?,?,?,?)",
+            (index, page["table"], len(page["rows"]), hashed, self.store.encrypt(json.dumps(page))),
+        )
+        for key in page.get("assets", {}):
+            db.execute("INSERT INTO asset_index VALUES(?,?)", (key, index))
+        meta["next"] += 1
+        meta["size"] += size
+        meta["chain"] = hashlib.sha256((meta["chain"] + hashed).encode()).hexdigest()
 
     def download(self, owner, path, selected):
         revision = self.sync.revision(owner)
@@ -386,11 +380,16 @@ class Transfers:
             owner, direction="download", selected=selected, revision=revision["revision"]
         )
         try:
-            for i, page in enumerate(snapshot_pages(path, selected, row_bytes=PAGE_BYTES - 512, include_assets=True)):
-                self.append(owner, transfer, i, page)
+            capacity = self.store.entitlements(owner).storage_bytes
             with connection(self.file(owner, transfer)) as db:
+                db.execute("BEGIN IMMEDIATE")
                 meta = self.meta(db)
+                if meta["ready"] or meta["next"]:
+                    raise CloudError("transfer_page_order", 409)
+                for index, page in enumerate(snapshot_pages(path, selected, row_bytes=PAGE_BYTES - 512, include_assets=True)):
+                    self._insert_page(db, meta, index, page, fingerprint(page), capacity)
                 meta["ready"] = True
+                meta["expires"] = time.time() + TTL
                 self.update_meta(db, meta)
             return dict(transfer_id=transfer, pages=meta["next"], **revision)
         except BaseException:

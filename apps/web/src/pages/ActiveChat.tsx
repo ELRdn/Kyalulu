@@ -80,7 +80,7 @@ import { useCapabilities } from '../lib/capabilities';
 import { branchSession, deleteSessionData, eraseConversationConfirm } from '../lib/api';
 import CloudQuoteConfirmation, { useQuoteConfirmation } from '../components/CloudQuoteConfirmation';
 import type { CloudQuoteDisplay } from '../lib/quoteConsent';
-import { cloudOwner } from '../lib/cloudMode';
+import { cloudEpoch, cloudOwner } from '../lib/cloudMode';
 import { setGenerationBusy, executionTarget, useLanguage } from '../lib/appContext';
 import { AdBanner } from '../components/CreditOptions';
 import ConversationContext from '../components/ConversationContext';
@@ -535,17 +535,6 @@ function ActiveChatSession() {
     }
   };
 
-  const loadCatalog = async () => {
-    try {
-      const [cs, ps, ws] = await Promise.all([fetchCharacters(true), fetchPersonas(), fetchWorlds()]);
-      setCharacters(cs);
-      setPersonas(ps);
-      setWorlds(ws);
-    } catch {
-      // ignore
-    }
-  };
-
   const handleSaveSettings = async () => {
     if (mutationBlocked()) return;
     setSettingsSaving(true);
@@ -646,9 +635,25 @@ function ActiveChatSession() {
 
   useEffect(() => {
     if (!cloud_mode) loadPresets();
-    loadCatalog();
+    let active = true;
+    const epoch = cloudEpoch();
+    const current = () => active && epoch === cloudEpoch() && sameDestination();
+    void fetchCharacters(true).then(rows => { if (current()) setCharacters(rows); }).catch(() => {});
+    void fetchWorlds().then(rows => { if (current()) setWorlds(rows); }).catch(() => {});
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cloud_mode, showNsfw]);
+
+  const needsPersonas = panelDocked || ctxPanel.open || (researcher && studioOpen);
+  useEffect(() => {
+    if (!needsPersonas) return;
+    let active = true;
+    const scope = connectionScope(), epoch = cloudEpoch();
+    void fetchPersonas().then(rows => {
+      if (active && epoch === cloudEpoch() && scope === connectionScope()) setPersonas(rows);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [needsPersonas, cloud_mode]);
 
   // 自動保存：設定変更から800ms後にDBへ永続化（セッション世代で古い保存を無効化）
   useEffect(() => {

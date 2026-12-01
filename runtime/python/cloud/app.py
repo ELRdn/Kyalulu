@@ -33,7 +33,7 @@ from .router import public_routes
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 HASHED_VITE_ASSET = re.compile(r"/assets/[\w.-]+-[a-zA-Z0-9_-]{8}\.(?:js|css)")
-OFFICIAL_PORTRAIT = re.compile(r"/icons/(?:mocha-[12]|rei-senpai|shion-butler-[12])\.png")
+OFFICIAL_PORTRAIT = re.compile(r"/icons/(?:mocha-[12]|rei-senpai|shion-butler-[12])(?:\.png|-(?:128|384|768)\.webp)")
 HASHED_ONLINE_ASSET = re.compile(
     r"/_next/static/(?:chunks|css)/(?:[^/]+/)*(?:[^/]+[.-])?[0-9a-f]{16}\.(?:js|css)"
 )
@@ -864,7 +864,10 @@ def create_app(config=None, *, transport=None, ad_provider=None):
 
     @app.get("/api/cloud/sync/transfers/{transfer_id}/pages/{index}")
     async def transfer_download(transfer_id: str, index: int, request: Request):
-        return transfers.page(request.state.owner, transfer_id, index)
+        owner = request.state.owner
+        # Pages are immutable once ready, and page() fences erasure with a control-store
+        # transaction. The owner lock would stall sync behind a running generation.
+        return await anyio.to_thread.run_sync(lambda: JSONResponse(transfers.page(owner, transfer_id, index)))
 
     @app.post("/api/cloud/sync/transfers/{transfer_id}/commit")
     async def transfer_commit(transfer_id: str, request: Request):

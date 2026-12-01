@@ -38,7 +38,7 @@ export default function Home() {
       :today&&<section className="k-home-today" aria-labelledby="home-today">
         <h2 id="home-today" className="k-section__title">{en?"Today's pick":'今日の一人'}</h2>
         <div className="k-home-hero">
-          <div className="k-home-hero__art">{today.portrait_url?<RuntimeImage src={today.portrait_url} alt="" className="k-home-hero__img"/>:<span className="k-char-card__initial" aria-hidden="true">{today.display_name.trim().charAt(0)}</span>}</div>
+          <div className="k-home-hero__art">{today.portrait_url?<RuntimeImage src={today.portrait_url} alt="" sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1199px) 36vw, 460px" loading="eager" fetchPriority="high" className="k-home-hero__img"/>:<span className="k-char-card__initial" aria-hidden="true">{today.display_name.trim().charAt(0)}</span>}</div>
           <div className="k-home-hero__info">
             <p className="k-home-hero__eyebrow" aria-hidden="true">{en?"Today's pick":'今日の一人'}</p>
             <h3 className="k-home-hero__name">{today.display_name}</h3>
