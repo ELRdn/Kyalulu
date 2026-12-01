@@ -162,11 +162,9 @@ class EntityTransfers:
             if meta['direction'].startswith('app-upload'): reserved += meta.get('raw_size', 0)
         if reserved + size > capacity * 2:
             raise CloudError('transfer_capacity_not_available', 503)
-        transfer = self.pages.create(owner, direction='app-upload:' + request_id, selected=[], revision=0, request_id=request_id)
-        with connection(self.pages.file(owner, transfer)) as db:
-            meta = self.pages.meta(db)
-            meta.update(raw_size=size, raw_sha256=sha256)
-            self.pages.update_meta(db, meta)
+        transfer = self.pages.create(owner, direction='app-upload:' + request_id,
+                                     selected=[], revision=0, request_id=request_id,
+                                     upload_manifest=(size, sha256))
         return {'transfer_id': transfer, 'next': 0, 'chunk_bytes': CHUNK_BYTES}
 
     def append(self, owner, transfer, index, data, sha256):

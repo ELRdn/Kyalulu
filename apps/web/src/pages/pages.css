@@ -466,6 +466,11 @@ button.k-text-link { padding: 0; border: 0; background: none; font: inherit; fon
 .k-me__more { font-size: 13px; font-weight: 500; color: var(--accent-primary); text-decoration: none; }
 .k-me__strip { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; margin-right: -20px; padding-right: 20px; }
 .k-me__strip::-webkit-scrollbar { display: none; }
+.k-me__cards { min-block-size: 94px; }
+@media (max-width: 767px) {
+  /* 96px-wide portraits at 4:5, plus the card title and its padding. */
+  .k-me__cards { min-block-size: calc(124px + 1.125rem); }
+}
 .k-me__strip .k-media-card { flex: 0 0 96px; background: none; border: 0; }
 .k-me__strip .k-media-card__body { padding: 4px 0 0; }
 .k-me__strip .k-media-card__hook { display: none; }

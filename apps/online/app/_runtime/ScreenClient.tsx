@@ -7,7 +7,7 @@ import { hasOpening, openingSnapshot, releaseOpening, subscribeOpening } from '.
 import { OpeningPanel, useOpeningOwner } from '../chats/OpeningPanel';
 import type { CharacterOpening } from '../../../web/src/lib/characterHandoff';
 import type { ScreenPath } from './views';
-import { runtimeModule } from './chatRouteModules';
+import { chatModule, runtimeModule } from './chatRouteModules';
 import { selectedExecutionTarget } from '../../../web/src/lib/executionPreference';
 
 const DeferredRuntime = dynamic(runtimeModule.load, { ssr: false });
@@ -49,6 +49,11 @@ export function ScreenClient({ path, preview, pending, opening, english }: {
       const data = await response.arrayBuffer();
       return new Response(data, { headers: response.headers, status: response.status });
     }).catch(() => undefined);
+    if (sessionId && document.visibilityState === 'visible' &&
+        !(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) {
+      // Download the view alongside the runtime and status, without reading chat data.
+      void chatModule.load().catch(() => {});
+    }
     initialStatus.current = async () => {
       const response = await request;
       if (!controller.signal.aborted && selectedExecutionTarget('cloud') === 'cloud') return response;

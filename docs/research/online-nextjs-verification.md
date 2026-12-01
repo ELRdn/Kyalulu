@@ -2714,3 +2714,218 @@ These are cumulative Chromium main-thread measurements across 24 input events in
 4. **Warm portrait and PWA costs.** The remaining portrait validation is one shaped round trip. Investigate release-versioned public paths or worker installation only if device measurements show that this delay matters. Retain the offline integrity and fallback behaviour.
 
 Another focused round can still improve mobile chat opening and profile stability. The remaining sync and imagery work has smaller measured gains and does not warrant a broad optimization pass.
+
+## 2026-12-02 · Backend performance loop · round 5
+
+### Method
+
+The control was `ca54dd9`. The fixture used the production web builds behind Caddy and the Round 4 Cloud limit of 0.5 CPU and 288 MiB. Mobile used Chromium at 393×852, DPR 2, 4× CPU slowdown, 75 ms network latency, 500 kB/s download and 125 kB/s upload. Desktop used 1280×900 and DPR 1 without shaping. A fresh browser context supplied the cold visit and a same-context reload supplied the warm visit. Service workers were disabled for the page comparison and exercised separately in the installed-client rehearsal. The control and trial alternated in blocks on the same host. The unrelated local services stayed up. The full server sweep and correctness checks shared the development host, so isolated high observations are reported rather than attributed to a particular code change.
+
+The synthetic account had 50 chats, including 320 turns with formatted replies in the target chat, along with summaries, memories, personas, worlds, community publications and credit history. The server sweep added four generated PNGs and a portable library item. The browser and API runs used synthetic data throughout. Auth and billing calls used local mock transports. The paced provider delivered its first piece after 600 ms, followed by 300 pieces at 25 ms intervals. The API sweep used the instant mock. Recorded fields were durations, byte counts, statuses and layout geometry.
+
+### Long-chat critical path
+
+The cold mobile Next control started status around 0.77 s. In the paired screening run, history started at 2.14 s and completed at 2.25 s. Settings started alongside history. The browser received 21,899 decoded bytes and about 0.69 kB on the wire for the latest 50 messages. Repetitive synthetic text compresses unusually well. At the server the whole-conversation fence took only several milliseconds, even though it included each stored message and the summaries and settings. The unversioned request was approximately 4 ms. The fence, query and response payload explain very little of the 2.45 s perceived open. There was about 0.2 s between completion of the history response and the first visible reply or enabled composer, including list rendering and layout. The browser report measured the plain-text fallback and the formatted Markdown separately.
+
+The direct existing-chat route now starts loading the chat view while the runtime and status are loading. The effect runs only for visible, eligible Cloud visits with data saver off and respects the pending opening handoff. The gate still establishes the account and epoch before the chat mounts or requests any private data. The server still returns the same 50-message window with the full revision. Context, editing, regenerate, recovery and device history retain their existing data paths.
+
+#### Paired startup screen
+
+Milliseconds from navigation. Cells are p50/p95 with three visits per arm and condition. The percentile at this sample size is the maximum.
+
+| Profile | Shell | Phase | First readable message, base → trial | Editable composer, base → trial |
+| --- | --- | --- | ---: | ---: |
+| Mobile | Next | Cold | 2452/2499 → 2266/2347 | 2452/2640 → 2266/2347 |
+| Mobile | Next | Warm | 793/839 → 779/856 | 793/839 → 856/891 |
+| Mobile | Vite | Cold | 2502/2575 → 2483/2519 | 2502/2575 → 2519/2538 |
+| Mobile | Vite | Warm | 749/822 → 715/807 | 822/880 → 715/807 |
+| Desktop | Next | Cold | 602/655 → 508/558 | 602/655 → 508/558 |
+| Desktop | Next | Warm | 392/392 → 374/394 | 392/392 → 374/394 |
+| Desktop | Vite | Cold | 316/407 → 299/303 | 316/407 → 299/303 |
+| Desktop | Vite | Warm | 102/109 → 116/118 | 102/109 → 116/118 |
+
+The prefetch repeatably helped cold Next. Warm and Vite changes varied by visit. The next optimization would need to target the runtime and view startup or demonstrate a greater render cost with representative message lengths. Adding a history cursor at this stage would expand the revision, navigation and recovery surface for a small measured server saving.
+
+In a second paired trace with two visits per condition, cold mobile Next reached readable text at 2559/2614 → 2486/2567 ms and the editable composer at 2560/2614 → 2486/2567 ms. The history request began at 2262/2352 → 2152/2166 ms. The first visible formatted Markdown was 3040/3202 → 3006/3042 ms. The text fallback let the user read and type several hundred milliseconds earlier. A history JSON timing probe includes time waiting for the browser promise and event loop. It ranged from 7–10 ms in the Next control and 37–126 ms in the second Next trial. The same payload and fast server timings suggest browser contention in the latter visits. The server's full revision fence was 4.9 ms p50 and 7.1 ms p95 in the control, and 5.0/6.4 ms in the trial.
+
+### Profile stability
+
+The initial cold-mobile capture observed CLS 0.181 on both shells. The trace attributes the whole shift to the settings menu moving from y≈181 to y≈532 when conversation counts and the two card sections appeared. The heights of the avatar and header were already reserved. Subsequent unconstrained visits sometimes painted the loaded page as a single update, which produced zero shift even on the control. The delayed-response diagnostic separates the two states by 350 ms.
+
+The counts grid now reserves its loaded height and shows dashes until counts are valid. The card sections reserve thumbnail height on phones. The menu, settings links, profile error handling and accessible names remain available while the data loads. These changes apply to both shells.
+
+#### Profile shifts
+
+| Mobile comparison | Next base → trial | Vite base → trial |
+| --- | ---: | ---: |
+| Cold, two ordinary visits, p50/p95 | 0.181/0.181 → 0/0 | 0.181/0.181 → 0/0 |
+| Warm, two ordinary visits, p50/p95 | 0.090/0.181 → 0/0 | 0/0 → 0/0 |
+| Cold with 350 ms response delay, one visit | 0.181 → 0 | 0.181 → 0 |
+| Warm with 350 ms response delay, one visit | 0.181 → 0 | 0.181 → 0 |
+
+Under the delayed condition the time for verified counts on Next was 2262 → 2285 ms cold and 1976 → 1978 ms warm. The menu can be used before those counts arrive. The profile fix addresses visual stability while keeping the existing reads and identity check.
+
+### Owner-lock contention
+
+A paced reply holds the owner lock across provider I/O. The export work itself took tens of milliseconds when idle. The former export waited for the paced reply, then built the ZIP. Both the ZIP request and the new readiness check now reject a pending generation promptly with `stop_generation_before_sync`. Export capture still uses the owner lock and the snapshot checks pending state inside the read transaction. While another update holds the lock, the export keeps waiting and repeats the pending check every 200 ms, so a reply that takes the lock mid-wait is still rejected promptly. After 20 seconds it returns `export_busy`. The action displays the retry beside the export button in Japanese or English. Native browser download handles archives of any supported size. The preflight also accepts an archive response from an earlier release, cancels that response body, and uses the download manager. A new generation may race between a successful readiness response and the ZIP request. The ZIP request rejects promptly in that case and the user can retry.
+
+Branch, import preview, and backup restore were also queuing behind the same provider call before reaching their existing pending check. They now perform that check before joining an already-held lock and repeat it within the lock. The wrapped library save keeps its replay-first ordering. Ready sync pages continue to be served without the owner lock. Quote and generation admission still use the owner lifecycle lock, as do sync writes which publish or erase workspace revisions.
+
+#### During a paced reply
+
+Wall-clock p50/p95 from request start to completion through Caddy. The two-block contention probe sends these requests together at the first reply delta and deliberately includes invalid branch and restore identifiers to leave the synthetic workspace intact. A successful branch and import are covered in the idle sweep.
+
+| Request | Base wall ms | Trial wall ms | Trial handler ms | Trial outcome |
+| --- | ---: | ---: | ---: | --- |
+| Manual export | 7844/7875 | 189/207 | 41/63 | Retry after reply |
+| Export readiness | 7768/7843 | 181/205 | 28/34 | Retry after reply |
+| Import preview | 7706/7720 | 176/186 | 36/52 | Retry after reply |
+| Branch | 7734/7736 | 170/191 | 48/55 | Retry after reply |
+| Restore | 7711/7726 | 174/181 | 31/51 | Retry after reply |
+| Stored-context quote | 7769/7805 | 7846/7922 | 7684/7704 | Quote returned after the prior reply |
+| Chat list | 161/173 | 216/221 | 74/80 | 200 while the reply streamed |
+| History with revision | 163/172 | 255/279 | 117/144 | 200 while the reply streamed |
+| Profile | 115/121 | 127/136 | 2/2 | 200 while the reply streamed |
+| Chat settings | 137/147 | 174/188 | 48/57 | 200 while the reply streamed |
+
+In the earlier three-block export screen the wall p50/p95 was 7763/8721 → 121/149 ms. The fuller follow-up launched additional same-owner requests and measures their scheduling and network cost as well. The remaining short read tails under the burst came before reply completion. Their handlers served those reads alongside the paced stream. The quote path still serializes with generation. Legacy snapshot import, sync page upload/commit and workspace erasure also retain the lock to order workspace changes and retry receipts.
+
+### Closing sweep
+
+Server time runs from ASGI request entry through response headers. For streams this is admission time. For ZIPs and other files it excludes body transfer. The full sweep trial included the chat, profile and lock changes plus page JSON reuse. The transfer creation transaction was revised subsequently and measured in a separate paired run below. The table reports the first hit and four repeated requests in each of three alternating blocks together, using empirical p50/p95 and decoded response bytes. Public data uses synthetic general-audience samples. Legacy community, disabled rewards, missing-entity cases and the browser request to the device-token status route are negative-path measurements. A real auth, billing, ads, or other upstream latency is outside this fixture. The software source row is a range request. The account response includes the credits balance and usage ledger. Browser authorization guards, transfer upload resume, immutable page reads and complete ZIP content were independently tested.
+
+| Method | Journey | n base/final | Base p50/p95 ms | Sweep trial p50/p95 ms | Trial B | Trial statuses |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| GET | age status | 15/15 | 2.6/3.0 | 2.5/3.0 | 50 | 200 |
+| GET | app status | 15/15 | 1.7/2.7 | 1.7/2.1 | 7422 | 200 |
+| GET | app sync device info | 15/15 | 1.9/2.7 | 1.8/3.2 | 74 | 403 |
+| GET | app sync entity | 15/15 | 2.3/3.2 | 2.5/3.3 | 464 | 200 |
+| GET | app sync entity absent | 15/15 | 1.9/2.7 | 1.9/2.8 | 64 | 404 |
+| GET | app sync part absent | 15/15 | 1.7/2.5 | 1.5/2.4 | 58 | 404 |
+| GET | asset | 15/15 | 2.0/7.5 | 1.7/5.6 | 49363 | 200 |
+| GET | backup list | 15/15 | 1.8/13.1 | 2.0/2.6 | 14 | 200 |
+| GET | capabilities | 15/15 | 1.3/3.1 | 1.4/2.1 | 445 | 200 |
+| GET | character detail | 15/15 | 1.8/3.0 | 1.6/2.5 | 291 | 200 |
+| GET | character opening detail | 15/15 | 1.6/2.2 | 1.6/2.1 | 512 | 200 |
+| GET | chat debug | 15/15 | 11.3/38.0 | 10.2/43.7 | 11547 | 200 |
+| GET | chat history | 15/15 | 3.9/5.0 | 3.8/5.3 | 21813 | 200 |
+| GET | chat history with revision | 15/15 | 8.5/10.7 | 8.4/9.7 | 21899 | 200 |
+| GET | chat list | 15/15 | 7.8/10.3 | 7.4/8.9 | 30545 | 200 |
+| GET | chat settings | 15/15 | 2.5/3.1 | 2.6/3.6 | 157 | 200 |
+| GET | community legacy gate | 15/15 | 1.3/1.7 | 1.3/2.0 | 80 | 503 |
+| GET | creator detail | 15/15 | 2.2/3.8 | 2.2/2.7 | 553 | 200 |
+| GET | creator export | 15/15 | 2.4/3.1 | 2.2/2.8 | 191 | 200 |
+| GET | creator list | 15/15 | 1.7/2.2 | 2.0/2.3 | 1075 | 200 |
+| GET | discover/catalog signed-in | 15/15 | 8.8/16.2 | 8.4/11.2 | 6940 | 200 |
+| GET | export readiness | 15/15 | 34.8/106.7 | 2.3/3.0 | 0 | 204 |
+| GET | generation status | 15/15 | 2.5/3.2 | 2.4/3.1 | 169 | 200 |
+| GET | health | 15/15 | 0.2/0.3 | 0.3/0.4 | 56 | 200 |
+| GET | library | 15/15 | 2.2/2.5 | 2.1/3.1 | 2760 | 200 |
+| GET | library export | 15/15 | 2.3/5.5 | 1.9/4.7 | 104 | 200 |
+| GET | library item | 15/15 | 1.9/9.1 | 1.8/2.3 | 486 | 200 |
+| GET | manual export | 15/15 | 50.3/67.1 | 33.8/100.1 | 256211 | 200 |
+| GET | memory chat settings | 15/15 | 6.1/6.9 | 6.6/7.6 | 81 | 200 |
+| GET | memory detail | 15/15 | 3.6/27.3 | 3.8/31.8 | 800 | 200 |
+| GET | memory events | 15/15 | 3.2/4.2 | 3.0/17.9 | 8368 | 200 |
+| GET | memory list | 15/15 | 3.7/4.6 | 3.8/4.2 | 19340 | 200 |
+| GET | memory scopes | 15/15 | 2.6/3.6 | 2.7/3.0 | 113 | 200 |
+| GET | mock login callback | 15/15 | 119.8/192.7 | 116.6/347.9 | 0 | 303 |
+| GET | models | 15/15 | 1.6/2.2 | 1.7/2.3 | 4666 | 200 |
+| GET | old community author | 15/15 | 1.3/1.5 | 1.3/2.0 | 80 | 503 |
+| GET | old community comments | 15/15 | 1.3/1.7 | 1.3/2.1 | 80 | 503 |
+| GET | old community detail | 15/15 | 1.2/1.9 | 1.1/1.6 | 80 | 503 |
+| GET | personas | 15/15 | 2.3/2.7 | 2.3/5.9 | 1380 | 200 |
+| GET | preferences | 15/15 | 1.7/2.7 | 1.5/2.8 | 2 | 200 |
+| GET | profile | 15/15 | 1.5/2.3 | 1.5/2.3 | 83 | 200 |
+| GET | profile and credits | 15/15 | 4.8/6.0 | 5.0/7.2 | 17674 | 200 |
+| GET | publication adult consent | 15/15 | 3.8/16.1 | 3.6/4.3 | 17 | 200 |
+| GET | publication detail | 15/15 | 3.6/4.5 | 3.8/7.6 | 546 | 200 |
+| GET | publication viewer | 15/15 | 1.6/2.2 | 1.6/2.8 | 101 | 200 |
+| GET | publications discover | 15/15 | 4.0/4.5 | 3.8/4.2 | 1652 | 200 |
+| GET | publications mine | 15/15 | 4.7/5.9 | 4.5/5.9 | 2701 | 200 |
+| GET | ready transfer page | 15/15 | 5.5/67.6 | 5.5/6.6 | 278965 | 200 |
+| GET | reward status absent | 15/15 | 2.0/2.9 | 1.8/2.7 | 54 | 404 |
+| GET | scope preview | 15/15 | 7.4/32.6 | 6.9/26.3 | 19944 | 200 |
+| GET | source archive first KB | 15/15 | 0.6/1.7 | 0.6/0.8 | 1024 | 206 |
+| GET | status alias | 15/15 | 1.7/2.6 | 1.7/2.0 | 7422 | 200 |
+| GET | summary/context | 15/15 | 12.5/44.9 | 13.2/34.7 | 152324 | 200 |
+| GET | sync devices | 15/15 | 1.9/2.4 | 1.9/2.2 | 267 | 200 |
+| GET | sync pull | 15/15 | 2.6/15.0 | 2.5/14.1 | 1917 | 200 |
+| GET | sync runtime consent | 15/15 | 1.9/2.5 | 1.9/2.2 | 45 | 200 |
+| GET | sync snapshot export | 15/15 | 21.1/27.2 | 22.5/99.7 | 1776411 | 200 |
+| GET | sync status | 15/15 | 1.9/2.3 | 1.8/2.4 | 44 | 200 |
+| GET | unified status | 15/15 | 1.7/2.6 | 2.0/3.2 | 609 | 200 |
+| GET | worlds | 15/15 | 2.2/2.6 | 2.3/3.1 | 902 | 200 |
+| POST | app sync push | 15/15 | 26.4/45.3 | 21.0/88.4 | 170 | 200 |
+| POST | app sync token | 15/15 | 21.8/155.4 | 22.9/56.7 | 143 | 200 |
+| POST | app transfer begin | 15/15 | 166.4/923.6 | 150.8/477.1 | 85 | 200 |
+| POST | app transfer commit | 15/15 | 25.2/144.6 | 22.5/30.8 | 174 | 200 |
+| POST | app transfer upload | 15/15 | 21.6/218.7 | 20.4/29.5 | 10 | 200 |
+| POST | billing portal mock | 15/15 | 2.2/5.7 | 2.2/3.0 | 44 | 200 |
+| POST | branch | 15/15 | 62.9/178.3 | 59.4/71.5 | 56 | 200 |
+| POST | checkout mock | 15/15 | 50.3/214.4 | 40.7/148.4 | 45 | 200 |
+| POST | completed generation cancel | 15/15 | 3.2/4.4 | 3.0/3.9 | 169 | 200 |
+| POST | daily | 15/15 | 2.4/22.4 | 2.4/26.2 | 52 | 200 |
+| POST | eligibility | 15/15 | 0.4/0.6 | 0.4/0.7 | 314 | 200 |
+| POST | import commit | 15/15 | 44.7/74.6 | 43.2/138.6 | 1156 | 200 |
+| POST | import preview | 15/15 | 49.3/82.8 | 44.6/113.2 | 1172 | 200 |
+| POST | memory search | 15/15 | 26.7/45.1 | 23.2/34.8 | 16294 | 200 |
+| POST | mock login email | 15/15 | 21.0/34.1 | 20.6/59.0 | 13 | 200 |
+| POST | multipart import preview | 15/15 | 48.6/84.8 | 42.9/156.1 | 1169 | 200 |
+| POST | native sync token | 15/15 | 21.1/49.9 | 19.2/72.8 | 76 | 200 |
+| POST | one-shot headers | 15/15 | 75.7/145.4 | 69.5/125.4 | 4610 | 200 |
+| POST | prompt compile | 15/15 | 29.0/84.7 | 25.0/44.3 | 10801 | 200 |
+| POST | revision-fenced quote | 15/15 | 38.2/52.1 | 34.0/46.8 | 7220 | 200 |
+| POST | rewards disabled | 15/15 | 1.9/2.5 | 1.9/2.5 | 84 | 503 |
+| POST | transfer full capture | 15/15 | 217.3/443.4 | 218.1/379.2 | 95 | 200 |
+| POST | transfer selected capture | 15/15 | 182.8/322.5 | 175.6/921.9 | 94 | 200 |
+
+#### Transfer setup, capture and page reads
+
+The full sweep flagged transfer creation and capture. The transfer database previously committed each schema statement independently and wrote the native upload manifest in an additional transaction. The final build creates the schema and initial receipt in one SQLite transaction, including the upload size and hash when present. Page insertions now use the same UTF-8 JSON for sizing and encryption. Canonical fingerprints, byte limits, retry receipts, erase fences, encrypted staging, revision checks and retention are preserved.
+
+The dedicated comparison used six samples each in three alternating blocks. The first run's fourth stack timed out at health checking. The table uses the completed first pair and the two replacement pairs with a longer startup timeout, including the rebuilt final image. Setup and capture improved in each paired block. Resume returned the same transfer ID. Uploaded parts, commits and ready page reads succeeded in both arms.
+
+| Method | Journey | n base/final | Base p50/p95 ms | Final p50/p95 ms | Final B | Final statuses |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| GET | ready page (full capture) | 18/18 | 17.1/45.5 | 16.7/31.2 | 1050914 | 200 |
+| GET | ready page (selected capture) | 18/18 | 5.7/13.2 | 5.9/8.5 | 278965 | 200 |
+| POST | app transfer begin | 18/18 | 105.8/243.0 | 33.2/121.3 | 85 | 200 |
+| POST | app transfer commit | 18/18 | 15.9/47.7 | 15.9/41.4 | 170 | 200 |
+| POST | app transfer resume | 18/18 | 3.6/5.0 | 3.6/5.4 | 85 | 200 |
+| POST | app transfer upload | 18/18 | 15.1/32.2 | 15.4/28.1 | 10 | 200 |
+| POST | transfer full capture | 18/18 | 151.9/217.6 | 96.4/170.6 | 94 | 200 |
+| POST | transfer selected capture | 18/18 | 119.4/329.7 | 55.0/91.1 | 93 | 200 |
+
+#### Additional positive-path probes
+
+A separate run exercised an authorized device token, a roughly 1.6 MB synthetic entity and its immutable ready part. A third fixture exercised mock auth refresh and restoration using a synthetic backup entitlement.
+
+| Method | Journey | n base/final | Base p50/p95 ms | Final p50/p95 ms | Final B | Final statuses |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| GET | authorized sync device identity | 4/4 | 2.6/3.5 | 2.6/2.8 | 122 | 200 |
+| GET | large app entity first capture | 4/4 | 233.0/302.0 | 186.0/222.6 | 382 | 200 |
+| GET | large app entity warm manifest | 4/4 | 24.5/33.9 | 24.3/34.3 | 382 | 200 |
+| GET | ready app entity part | 4/4 | 19.1/21.9 | 17.1/19.4 | 1398191 | 200 |
+| POST | large app sync push | 4/4 | 135.4/150.9 | 150.1/167.6 | 172 | 200 |
+
+| Method | Journey | n base/final | Base p50/p95 ms | Final p50/p95 ms | Final B | Final statuses |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| GET | profile with mock auth refresh | 3/3 | 13.8/43.5 | 14.6/17.5 | 83 | 200 |
+| POST | backup restore with synthetic entitlement | 3/3 | 97.3/151.4 | 109.1/126.2 | 40 | 200 |
+
+#### Remaining tails
+
+- The mock sign-in callback had a stable median near 0.12 s and isolated 0.19–0.35 s tails. The code commits eligibility, identity and session state before redirecting. This round leaves the durability boundary in place. Live identity-provider time remains outside these measurements.
+- Full transfer capture still reached 171 ms in the dedicated comparison. Large app entity preparation took up to 223 ms and emits an encrypted transfer once per revision. The warm manifest and ready-part handlers remained below 35 ms in the large fixture. Moving the larger serialization/encryption work across a worker boundary would require an audit of snapshot and erasure ordering.
+- Multipart import preview touched 156 ms at the tail, with a 43 ms median. The route parses and checks a portable document before the write. The evidence supports keeping the existing validation path. The higher isolated token issuance, checkout and branch observations in the control did not repeat at the same size in the trial.
+- Reads during a burst of same-owner requests can still hit the Cloud CPU quota. In the contention probe they returned while the provider call was active. Stored-context quotes and new generation admission still serialize with that call. Snapshot import and transfer writes retain their workspace ordering and may also wait.
+
+The largest remaining delay outside provider I/O is cold mobile chat startup. A focused follow-up on JavaScript startup or on the large-device-sync path would still be measurable. Another broad endpoint pass has diminishing returns at this account size. The profile, status, catalog, list, credit and ordinary settings handlers are already a small part of interaction time.
+
+### Verification
+
+- Passed `pnpm typecheck` and the full web Vitest run, 1,973 tests across 107 files. The existing profile assertion now checks that all three placeholders withhold unverified counts. Export tests cover both languages and binary download after a server rollback.
+- Passed the broad Cloud and runtime pytest group, 332 tests. After the last server changes, 138 tests passed across Cloud, Cloud sync, unified entity transfers, the runtime bridge and `test_release_sources.py`.
+- Passed workflow E2E scripts `e2e_cloud_login`, `e2e_cloud_target_switch`, `e2e_commercial_ui`, `e2e_history_mutations`, `e2e_generation_commits`, `e2e_device_history_pages`, `e2e_offline_cache`, `e2e_sync_selection`, `e2e_runtime_sync_language` and `e2e_runtime_download`. The first generation-commit run failed its source-stability check because the export fallback changed during the run. The final rerun passed all 84 cases with a stable fingerprint.
+- The rebuilt Linux candidate and recovery images passed send and settlement, proxy rollback, companion recovery, installed-device offline recovery and the paced account-switch rehearsal. The release verification compared the archives against the worktree. All changes remain uncommitted.

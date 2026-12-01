@@ -5,6 +5,7 @@ from dataclasses import replace
 import hashlib
 import hmac
 import json
+import sqlite3
 import time
 from uuid import uuid4
 import httpx
@@ -927,6 +928,37 @@ async def test_sync_pages_screened_replay_and_export_without_secrets(config):
                 b"remember-the-character" in raw and b"sk-must-never-export" not in raw
             )
         assert not list((config.root / "exports" / owner).iterdir())
+
+
+@pytest.mark.asyncio
+async def test_export_checks_pending_without_waiting_for_owner_lock(config):
+    app = create_app(config)
+    owner = account(app.state.store)
+    async with await client_for(app, owner) as client:
+        assert (await client.get("/api/cloud/export?check=true")).status_code == 204
+        path = config.root / "tenants" / owner / "data.db"
+        with sqlite3.connect(path) as db:
+            db.execute(
+                "INSERT INTO generations (generation_id,session_id,status,fingerprint) "
+                "VALUES ('pending-export','a','pending','fixture')"
+            )
+        async with app.state.jobs.locks[owner]:
+            for route in ("/api/cloud/export?check=true", "/api/cloud/export"):
+                response = await asyncio.wait_for(client.get(route), 1)
+                assert response.status_code == 409
+                assert response.json()["code"] == "stop_generation_before_sync"
+            for route, body in (
+                ("/api/chat/sessions/a/branch", {"message_id": 1}),
+                ("/api/imports/text/preview", {"text": "Synthetic fixture."}),
+                ("/api/cloud/backups/fixture/restore", {}),
+            ):
+                response = await asyncio.wait_for(client.post(route, json=body), 1)
+                assert response.status_code == 409
+                assert response.json()["code"] == "stop_generation_before_editing"
+        with sqlite3.connect(path) as db:
+            db.execute("DELETE FROM generations WHERE generation_id='pending-export'")
+        assert (await client.get("/api/cloud/export?check=true")).status_code == 204
+        assert (await client.get("/api/cloud/export")).status_code == 200
 
 
 def test_pending_tariff_stays_fixed_and_old_quotes_are_rejected(config, monkeypatch):

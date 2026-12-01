@@ -229,7 +229,8 @@ class Transfers:
     def update_meta(self, db, value):
         db.execute("UPDATE meta SET payload=?", (self.store.encrypt(json.dumps(value)),))
 
-    def create(self, owner, *, direction, selected, revision, request_id=None, image_consent=False):
+    def create(self, owner, *, direction, selected, revision, request_id=None,
+               image_consent=False, upload_manifest=None):
         validate_selection(selected)
         directory = self.directory(owner)
         for file in directory.glob("*.db"):
@@ -248,8 +249,10 @@ class Transfers:
         transfer = str(uuid4())
         file = self.file(owner, transfer)
         with connection(file) as db:
+            # sqlite3 executescript does not start a transaction by itself.
+            # Commit the schema and initial receipt together in the outer scope.
             db.executescript(
-                "CREATE TABLE meta(payload TEXT); CREATE TABLE pages(seq INTEGER PRIMARY KEY,name TEXT,count INTEGER,hash TEXT,payload TEXT); CREATE INDEX page_table ON pages(name,seq); CREATE TABLE asset_index(id TEXT PRIMARY KEY,seq INTEGER);"
+                "BEGIN IMMEDIATE; CREATE TABLE meta(payload TEXT); CREATE TABLE pages(seq INTEGER PRIMARY KEY,name TEXT,count INTEGER,hash TEXT,payload TEXT); CREATE INDEX page_table ON pages(name,seq); CREATE TABLE asset_index(id TEXT PRIMARY KEY,seq INTEGER);"
             )
             value = dict(
                 direction=direction,
@@ -264,6 +267,8 @@ class Transfers:
                 result=None,
                 image_consent=image_consent,
             )
+            if upload_manifest is not None:
+                value["raw_size"], value["raw_sha256"] = upload_manifest
             db.execute("INSERT INTO meta VALUES(?)", (self.store.encrypt(json.dumps(value)),))
         return transfer
 
@@ -364,12 +369,13 @@ class Transfers:
             self.update_meta(db, meta)
 
     def _insert_page(self, db, meta, index, page, hashed, capacity):
-        size = len(json.dumps(page, ensure_ascii=False).encode())
+        encoded = json.dumps(page, ensure_ascii=False)
+        size = len(encoded.encode())
         if size > PAGE_BYTES or meta["size"] + size > capacity * 2:
             raise CloudError("transfer_too_large", 413)
         db.execute(
             "INSERT INTO pages VALUES(?,?,?,?,?)",
-            (index, page["table"], len(page["rows"]), hashed, self.store.encrypt(json.dumps(page))),
+            (index, page["table"], len(page["rows"]), hashed, self.store.encrypt(encoded)),
         )
         for key in page.get("assets", {}):
             db.execute("INSERT INTO asset_index VALUES(?,?)", (key, index))

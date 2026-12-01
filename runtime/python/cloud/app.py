@@ -909,16 +909,37 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         return {"backups": backups.list(request.state.owner)}
 
     @app.get("/api/cloud/export")
-    async def manual_export(request: Request):
+    async def manual_export(request: Request, check: bool = False):
         from .exports import build_export
         from starlette.background import BackgroundTask
         import shutil
 
         owner = request.state.owner
-        async with locks.setdefault(owner, asyncio.Lock()):
+        lock = locks.setdefault(owner, asyncio.Lock())
+        # A reply holds this lock across provider I/O. An export already forbids
+        # pending generations, so report that conflict instead of queuing behind it.
+        # Short holders (writes, post-reply backups) are still waited for, and the
+        # pending check repeats in case a reply takes the lock while we wait.
+        deadline = asyncio.get_running_loop().time() + 20
+        while True:
+            if lock.locked():
+                await pending("stop_generation_before_sync")
+            try:
+                async with asyncio.timeout(0.2):
+                    await lock.acquire()
+                break
+            except TimeoutError:
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise CloudError("export_busy", 409)
+        try:
+            if check:
+                await pending("stop_generation_before_sync")
+                return Response(status_code=204)
             file = await asyncio.to_thread(
                 build_export, get_db_path(storage.DB_PATH), config.root / "exports" / owner
             )
+        finally:
+            lock.release()
         return FileResponse(
             file,
             media_type="application/zip",
@@ -928,9 +949,12 @@ def create_app(config=None, *, transport=None, ad_provider=None):
 
     @app.post("/api/cloud/backups/{backup_id}/restore")
     async def restore(backup_id: str, request: Request):
-        async with locks.setdefault(request.state.owner, asyncio.Lock()):
+        owner = request.state.owner
+        lock = locks.setdefault(owner, asyncio.Lock())
+        if lock.locked():
             await pending()
-            owner = request.state.owner
+        async with lock:
+            await pending()
             path = get_db_path(storage.DB_PATH)
             initialized.pop(owner, None)
             backups.restore(owner, backup_id, path)
@@ -1015,9 +1039,14 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                         raise CloudError("cloud_sfw_only", 403)
                     response = await handler(request)
                 else:
-                    async with locks.setdefault(owner, asyncio.Lock()):
-                        if ((request.method == "POST" and route_path == "/library") or
-                            (request.method == "PUT" and route_path == "/library/{item_id}")):
+                    lock = locks.setdefault(owner, asyncio.Lock())
+                    library_save = ((request.method == "POST" and route_path == "/library") or
+                                    (request.method == "PUT" and route_path == "/library/{item_id}"))
+                    # Saved library requests can replay before the in-lock pending check.
+                    if lock.locked() and not library_save:
+                        await pending()
+                    async with lock:
+                        if library_save:
                             from uuid import UUID
                             from pydantic import ValidationError
 

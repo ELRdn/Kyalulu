@@ -113,6 +113,7 @@ export function friendlyError(raw: unknown, language: Language = typeof window =
   if (text === 'stop generation before creating memories') return { message: en ? text : '記憶を追加する前に生成を停止してください。' };
   if (text === 'Choose whether memory is enabled') return { message: en ? text : '記憶を有効にするか選んでください。' };
   if (text === 'Stop generation before editing') return { message: en ? text : '編集する前に生成を停止してください。' };
+  if (text === 'stop_generation_before_editing') return { message: en ? 'Wait for the reply to finish, then try again.' : '応答の生成が終わってから、もう一度お試しください。' };
   if (text === 'Stop generation and confirm its saved result before receiving conversation deletions') return { message: en ? text : '生成を停止して保存結果を確認すると、削除の同期を続けられます。' };
   if (text === 'Web Locks are required for on-device generation') return { message: en ? text : '安全に端末内で生成するため、Web Locksに対応したブラウザーで開いてください。' };
   if (text === 'A generation is already running in another tab') return { message: en ? text : '別のタブで生成中です。完了するか、そのタブで停止してから送信してください。' };
