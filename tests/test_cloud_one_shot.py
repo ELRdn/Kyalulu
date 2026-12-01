@@ -1,0 +1,214 @@
+"""End-to-end hosted one-shot admission, preview and terminal accounting."""
+import asyncio
+import json
+import re
+import sqlite3
+from contextlib import closing
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from python.cloud.app import create_app
+from python.cloud.auth import SESSION_COOKIE
+from python.providers.openrouter import DEEPSEEK
+from python.storage.context import CloudStorageContext
+from test_cloud_cost_accounting import VALID_OUTPUT, config, enroll, generation_response
+
+
+def intent(**changes):
+    return {"session_id": f"chat_{uuid4()}", "generation_id": str(uuid4()),
+            "character_id": "mocha_sfw", "text": "Fixture turn", "max_credits": 500, **changes}
+
+
+def client(app, owner):
+    origin = app.state.store.config.origin
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin,
+                             cookies={SESSION_COOKIE: "browser"},
+                             headers={"Origin": origin, "X-Kyalulu-Owner": owner})
+
+
+def events(response):
+    assert response.status_code == 200, response.json()
+    return [(event, json.loads(body)) for event, body in
+            re.findall(r"event: (\w+)\r?\ndata: ([^\r\n]+)", response.text)]
+
+
+def operations(app, owner):
+    with app.state.store.read() as db:
+        assert db.execute("SELECT count(*) FROM fund_holds WHERE owner=?", (owner,)).fetchone()[0] == 0
+        return [dict(row) for row in db.execute("SELECT * FROM operations WHERE owner=?", (owner,))]
+
+
+async def drain_backups(app, owner):
+    # A completed response may have queued a backup. This private read waits for
+    # normal request completion, and lifespan drains scheduled backups in production.
+    await asyncio.sleep(0)
+    async with app.state.jobs.locks[owner]:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_one_shot_owner_revision_and_durable_replay(tmp_path):
+    calls = 0
+
+    def respond(_):
+        nonlocal calls
+        calls += 1
+        return generation_response(VALID_OUTPUT, {"prompt_tokens": 10, "completion_tokens": 5, "cost": .00001})
+
+    app = create_app(config(tmp_path), transport=httpx.MockTransport(respond))
+    owner = enroll(app)
+    body = intent()
+    sid = body["session_id"]
+    path = CloudStorageContext.for_owner(app.state.store.config.root / "tenants", owner).directory / "data.db"
+    async with client(app, owner) as api:
+        mismatch = await api.post("/api/chat/start/stream", json=body, headers={"X-Kyalulu-Owner": str(uuid4())})
+        assert mismatch.status_code == 403 and not path.exists()
+        rejected = await api.post("/api/chat/start/stream", json={**body, "max_credits": 0})
+        assert rejected.status_code == 409 and rejected.json()["code"] == "quote_not_accepted"
+        assert operations(app, owner) == [] and calls == 0
+        primary, duplicate = await asyncio.gather(
+            api.post("/api/chat/start/stream", json=body), api.post("/api/chat/start/stream", json=body),
+        )
+        first, concurrent_replay = events(primary), events(duplicate)
+        assert first[-1][0] == concurrent_replay[-1][0] == "done"
+        assert first[-1][1]["assistant_id"] == concurrent_replay[-1][1]["assistant_id"]
+        # The request which wins owner serialization is the live SSE subscriber.
+        if not any(kind == "delta" for kind, _ in first):
+            first = concurrent_replay
+        assert first[0] == ("meta", {"owner": owner, "session_id": sid,
+                                    "generation_id": body["generation_id"], "model_id": "cloud-standard"})
+        assert "".join(value["text"] for kind, value in first if kind == "delta") == "hello"
+        assert first[-1][0] == "done" and first[-1][1]["charged_credits"] == 1
+        replay = events(await api.post("/api/chat/start/stream", json=body))
+        assert replay[-1][1]["assistant_id"] == first[-1][1]["assistant_id"]
+        assert (await api.post("/api/chat/start/stream", json={**body, "text": "Different fixture"})).status_code == 409
+        history = (await api.get("/api/chat/history", params={"session_id": sid})).json()["history"]
+        assert [row["role"] for row in history] == ["assistant", "user", "assistant"]
+        assert calls == 1 and [row["charged_credits"] for row in operations(app, owner)] == [1]
+
+        missing = intent(character_id=None)
+        missing["history_revision"] = (await api.get(f"/api/chat/context/{missing['session_id']}")).json()["history_revision"]
+        assert (await api.post("/api/chat/start/stream", json=missing)).json()["code"] == "history_revision_conflict"
+        assert calls == 1
+
+        revision = (await api.get(f"/api/chat/context/{sid}")).json()["history_revision"]
+        append = intent(session_id=sid, character_id=None, history_revision="0" * 64)
+        assert (await api.post("/api/chat/start/stream", json=append)).json()["code"] == "history_revision_conflict"
+        append["history_revision"] = revision
+        second = events(await api.post("/api/chat/start/stream", json=append))
+        assert second[-1][0] == "done" and calls == 2
+        assert events(await api.post("/api/chat/start/stream", json=append))[-1][1]["assistant_id"] == second[-1][1]["assistant_id"]
+        assert calls == 2 and [row["charged_credits"] for row in operations(app, owner)] == [1, 1]
+    await drain_backups(app, owner)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["cancel", "disconnect"])
+async def test_preview_failure_preserves_atomic_opening_and_accounts_once(tmp_path, failure):
+    preview = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield ("data: " + json.dumps({"model": DEEPSEEK, "provider": "InferenceNet",
+                   "choices": [{"delta": {"content": '{"reply":"preview'}}]}) + "\n\n").encode()
+            preview.set()
+            await release.wait()
+            raise httpx.ReadError("fixture")
+
+    def respond(_):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, stream=Stream())
+
+    app = create_app(config(tmp_path), transport=httpx.MockTransport(respond))
+    owner = enroll(app)
+    body = intent()
+    sid = body["session_id"]
+    gen = body["generation_id"]
+    async with client(app, owner) as api:
+        pending = asyncio.create_task(api.post("/api/chat/start/stream", json=body))
+        await asyncio.wait_for(preview.wait(), 10)
+        # The actual reply delta is already published while the provider is still blocked.
+        assert ("delta", {"text": "preview"}) in app.state.jobs.updates[owner, gen].events
+        path = CloudStorageContext.for_owner(app.state.store.config.root / "tenants", owner).directory / "data.db"
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("SELECT count(*) FROM session_settings WHERE session_id=?", (sid,)).fetchone()[0] == 0
+        if failure == "cancel":
+            result = await api.post(f"/api/chat/generations/{gen}/cancel", params={"session_id": sid})
+            assert result.json()["status"] == "cancelled"
+        else:
+            release.set()
+        output = events(await asyncio.wait_for(pending, 10))
+        assert output[-1][0] == "error"
+        assert events(await api.post("/api/chat/start/stream", json=body))[-1][0] == "error"
+        status = await api.get(f"/api/chat/generations/{gen}", params={"session_id": sid})
+        assert status.json()["status"] == ("cancelled" if failure == "cancel" else "failed")
+        assert (await api.get("/api/chat/history", params={"session_id": sid})).json() == {"history": []}
+        [op] = operations(app, owner)
+        assert op["state"] == "failed" and op["charged_credits"] == 0 and op["actual_cost"] > 0 and calls == 1
+
+
+@pytest.mark.asyncio
+async def test_storage_quota_fails_before_hold_or_provider(tmp_path, monkeypatch):
+    def respond(_):
+        pytest.fail("Storage-full send reached the provider")
+
+    app = create_app(config(tmp_path), transport=httpx.MockTransport(respond))
+    owner = enroll(app)
+    monkeypatch.setattr("python.cloud.generation.storage_usage", lambda _: 10**15)
+    async with client(app, owner) as api:
+        result = await api.post("/api/chat/start/stream", json=intent())
+    assert result.status_code == 413 and result.json()["code"] == "cloud_storage_full"
+    assert operations(app, owner) == []
+
+
+@pytest.mark.asyncio
+async def test_released_reservation_with_no_tenant_receipt_requires_a_fresh_key(tmp_path):
+    calls = 0
+
+    def respond(_):
+        nonlocal calls
+        calls += 1
+        return generation_response(VALID_OUTPUT, {"prompt_tokens": 10, "completion_tokens": 5, "cost": .00001})
+
+    settings = config(tmp_path)
+    app = create_app(settings, transport=httpx.MockTransport(respond))
+    owner = enroll(app)
+    body = intent()
+    gen, sid = body["generation_id"], body["session_id"]
+    path = f"/api/chat/generations/{gen}"
+    store = app.state.store
+    # Reproduce the persisted state of a process exit just after control COMMIT,
+    # before it can create the tenant receipt or contact the provider.
+    store.reserve(owner, gen, "interrupted-fingerprint", None, 500,
+                  prepared_quote={"route": "cloud-standard", "credits": 10, "cost": 5}, awaiting_dispatch=True)
+    async with client(app, owner) as api:
+        unresolved = (await api.get(path, params={"session_id": sid})).json()
+        assert unresolved["status"] == "not_found" and "reservation_released" not in unresolved
+    restarted = create_app(settings, transport=httpx.MockTransport(respond))
+    restarted.state.store.recover()
+    assert calls == 0
+    [released] = operations(restarted, owner)
+    assert released["state"] == "failed" and released["charged_credits"] == released["actual_cost"] == released["review_required"] == 0
+    async with client(restarted, owner) as api:
+        other = await api.get(path, params={"session_id": sid}, headers={"X-Kyalulu-Owner": str(uuid4())})
+        assert other.status_code == 403
+        recovered = (await api.get(path, params={"session_id": sid})).json()
+        assert recovered == {**unresolved, "reservation_released": True}
+        assert (await api.post("/api/chat/start/stream", json=body)).status_code == 409
+        assert calls == 0
+        fresh = {**body, "generation_id": str(uuid4())}
+        result = events(await api.post("/api/chat/start/stream", json=fresh))
+        assert result[-1][0] == "done"
+        replay = events(await api.post("/api/chat/start/stream", json=fresh))
+        assert replay[-1][1]["assistant_id"] == result[-1][1]["assistant_id"]
+        history = (await api.get("/api/chat/history", params={"session_id": sid})).json()["history"]
+        assert [row["role"] for row in history] == ["assistant", "user", "assistant"]
+        assert calls == 1 and {row["id"]: row["charged_credits"] for row in operations(restarted, owner)} == {
+            gen: 0, fresh["generation_id"]: 1,
+        }
+    await drain_backups(restarted, owner)

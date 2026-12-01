@@ -16,5 +16,6 @@ export function identity(owner:string,ticket:string,language:'ja'|'en'='ja'){
   setCloud(true);setCloudOwner(owner);if(owner)rememberOwner(owner);else clearDeviceOwner();savePreferences({...preferences(),language,country:'JP',age:20,accepted:true});
 }
 export function preference(value:Partial<AppPreferences>){savePreferences({...preferences(),...value});}
+export { toggleSaved } from '../lib/saved';
 function Navigation({ready}:{ready:(go:(path:string)=>void)=>void}){const navigate=useNavigate();ready(navigate);return null;}
 export function mount(node:HTMLElement,ready:(go:(path:string)=>void)=>void,path='/publications'){const root=createRoot(node);root.render(<StrictMode><MemoryRouter initialEntries={[path]}><Navigation ready={ready}/><Routes><Route path="/" element={<RuntimeGate><Home/></RuntimeGate>}/><Route path="/publications" element={<Publications/>}/><Route path="/published" element={<Published/>}/><Route path="/published/:publicationId" element={<PublishedDetail/>}/><Route path="/recommendations" element={<CommunityWorks/>}/></Routes></MemoryRouter></StrictMode>);return root;}

@@ -41,6 +41,11 @@ export class ChatRecovery {
     return this.write({ ...value, draft: regenerate || value.draft !== sent ? value.draft : "",
       pending: { id, draft: sent, regenerate } });
   }
+  retry(id: string, nextId: string) {
+    const value = this.read();
+    if (value.pending?.id !== id) throw new Error("送信IDが変わったため確認を中断しました。");
+    return this.write({ ...value, pending: { ...value.pending, id: nextId } });
+  }
   /** Only call after the server's terminal status AND authoritative history load. */
   settle(id: string, committed: boolean) {
     const value = this.read();
@@ -89,5 +94,5 @@ export async function reconcileGeneration<T extends { id?: number }>(
     throw new Error("保存された返信を履歴で確認できません。");
   }
   beforeSettle();
-  return { outcome, history, value: store.settle(pending.id, outcome === "committed") };
+  return { outcome, history, status: result, value: store.settle(pending.id, outcome === "committed") };
 }
