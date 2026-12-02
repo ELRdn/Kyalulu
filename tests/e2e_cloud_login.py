@@ -83,11 +83,15 @@ async def main():
                         await page.goto(origin+'/#/login?returnTo=%2Fchats%2Fselected')
                         login=page.locator('.k-cloud-login')
                         en=language=='en'
-                        await login.get_by_role('heading',name='Sign in to save your conversations' if en else 'ログインして会話を保存しよう',exact=True).wait_for()
+                        await login.get_by_role('heading',name='Create an account to save your conversations' if en else 'アカウントを作って会話を保存しよう',exact=True).wait_for()
+                        # Sign-up and log-in are separate entries over the same providers.
+                        await login.get_by_role('radio',name='Log in' if en else 'ログイン',exact=True).click()
+                        await login.get_by_role('heading',name='Welcome back' if en else 'おかえりなさい',exact=True).wait_for()
+                        await login.get_by_role('radio',name='Sign up' if en else '新規登録',exact=True).click()
                         consent=login.locator('form input[type=checkbox]').nth(0)
                         analytics=login.locator('form input[type=checkbox]').nth(1)
                         await expect(consent).to_be_enabled()
-                        await login.get_by_role('button',name='Continue with Google' if en else 'Googleで続ける',exact=True).wait_for()
+                        await login.get_by_role('button',name='Sign up with Google' if en else 'Googleで登録',exact=True).wait_for()
                         # Opening the email option hides the Google button; both share one enabled state.
                         google=login.locator('.k-cloud-login__provider')
                         country=login.locator('form select')
@@ -104,7 +108,7 @@ async def main():
                         await login.get_by_role('combobox',name='Language' if en else '表示言語',exact=True).select_option(alternate)
                         await expect(email).to_have_value('fixture@example.test');await expect(country).to_have_value('GB');await expect(consent).to_be_checked()
                         assert len(status_reads)==before and not posts
-                        await login.get_by_role('button',name='ログインリンクを送る' if en else 'Send sign-in link',exact=True).click()
+                        await login.get_by_role('button',name='登録リンクを送る' if en else 'Send sign-up link',exact=True).click()
                         await asyncio.wait_for(held.wait(),10)
                         await expect(email).to_be_disabled();await expect(country).to_be_disabled();await expect(consent).to_be_disabled()
                         await analytics.uncheck();await expect(analytics).not_to_be_checked()
@@ -125,7 +129,7 @@ async def main():
                         await login.get_by_role('button',name='Check sign-in status again' if en else 'ログイン状態を再確認',exact=True).click()
                         await expect(consent).to_be_enabled();await expect(consent).not_to_be_checked();await country.select_option('GB');await consent.check()
                         state['fail']=True
-                        await login.get_by_role('button',name='Send sign-in link' if en else 'ログインリンクを送る',exact=True).click()
+                        await login.get_by_role('button',name='Send sign-up link' if en else '登録リンクを送る',exact=True).click()
                         # A failed login replaces the form with a recovery panel; the language switch returns with the form.
                         await login.get_by_role('alert').filter(has_text='Login could not be verified' if en else '確認済みのGoogleアカウント').wait_for()
                         assert len(posts)==2

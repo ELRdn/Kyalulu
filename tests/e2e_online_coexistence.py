@@ -136,7 +136,7 @@ async def complete_login_and_chat(context, page, origin):
     await sheet.get_by_role("spinbutton").fill("25")
     await sheet.get_by_role("checkbox", name="利用規約", exact=False).check()
     started = monotonic()
-    await sheet.get_by_role("button", name="Googleで続ける").click()
+    await sheet.get_by_role("button", name="Googleで登録").click()
     await page.wait_for_url("**/chats/chat_*")
     restored = monotonic()
     reply = page.locator(".k-chat-messages").get_by_text("hello", exact=True)
