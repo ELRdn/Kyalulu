@@ -1,6 +1,6 @@
 """Chat API - SSEストリーミング対応"""
 
-from python.storage.context import get_db_path, task_key
+from python.storage.context import CURRENT_STORAGE, get_db_path, task_key
 import json
 import uuid
 import asyncio
@@ -190,10 +190,17 @@ async def _load_settings(session_id: str) -> SessionSettings:
         row = await (await db.execute(
             "SELECT * FROM session_settings WHERE session_id IN (?, '__global__') ORDER BY CASE WHEN session_id=? THEN 0 ELSE 1 END LIMIT 1",
             (sid, sid))).fetchone()
-        if row:
-            return SessionSettings(session_id=sid, library_binding=json.loads(row['library_binding']) if row['library_binding'] else None, **{k: row[k] for k in
-                ("system_prompt", "temperature", "character_id", "persona_id", "world_id", "intro")})
-    return SessionSettings(session_id=sid)
+        return _settings_from_row(sid, row)
+
+
+def _settings_from_row(session_id, row):
+    if row is None:
+        return SessionSettings(session_id=session_id)
+    return SessionSettings(
+        session_id=session_id,
+        library_binding=json.loads(row["library_binding"]) if row["library_binding"] else None,
+        **{key: row[key] for key in ("system_prompt", "temperature", "character_id", "persona_id", "world_id", "intro")},
+    )
 
 
 def _session_identity(s: SessionSettings) -> dict:
@@ -613,11 +620,17 @@ async def suggest_replies(req: SuggestRequest):
 
 
 @router.get("/chat/history")
-async def chat_history(limit: int = 50, session_id: str | None = None):
+async def chat_history(limit: int = 50, session_id: str | None = None, with_revision: bool = False):
     """直近履歴を取得（session_id指定で絞り込み）"""
     try:
         await init_db()
         async with aiosqlite.connect(get_db_path(DB_PATH)) as db:
+            history_revision = None
+            if CURRENT_STORAGE.get() is not None and session_id and with_revision:
+                from python.storage.conversation import _revision
+                # Give the editor a fence for exactly the snapshot it displays.
+                await db.execute("BEGIN")
+                history_revision = await _revision(db, session_id)
             db.row_factory = aiosqlite.Row
             if session_id:
                 cur = await db.execute("SELECT id, role, content, model_id, created_at, session_id FROM chat_history WHERE session_id=? ORDER BY id DESC LIMIT ?", (session_id, limit))
@@ -638,7 +651,10 @@ async def chat_history(limit: int = 50, session_id: str | None = None):
                         for key in ('reasoning_summary', 'reasoning_summary_status'):
                             if key in result:
                                 message[key] = result[key]
-            return {"history": history}
+            result = {"history": history}
+            if history_revision is not None:
+                result["history_revision"] = history_revision
+            return result
     except generations.Conflict as e:
         return JSONResponse(status_code=409, content={"error": str(e)})
     except Exception as e:
@@ -706,6 +722,7 @@ async def list_sessions():
         await init_db()
         async with aiosqlite.connect(get_db_path(DB_PATH)) as db:
             db.row_factory = aiosqlite.Row
+            await db.execute("BEGIN")
             cur = await db.execute("""
                 SELECT session_id, COUNT(*) as count, MAX(created_at) as last_at,
                        (SELECT content FROM chat_history h2 WHERE h2.session_id = h.session_id ORDER BY id DESC LIMIT 1) as last_preview
@@ -715,20 +732,28 @@ async def list_sessions():
             """)
             rows = await cur.fetchall()
             sessions = [dict(r) for r in rows]
+            settings = {r["session_id"]: r for r in await db.execute_fetchall("SELECT * FROM session_settings")}
             copies, recoveries = {}, set()
             if await (await db.execute("SELECT 1 FROM sqlite_master WHERE name='unified_runtime_links'")).fetchone():
                 copies = {r[0]: {"entity_id": r[1], "revision": r[2]} for r in await (await db.execute(
                     "SELECT session_id,entity_id,revision FROM unified_runtime_links WHERE json_extract(mapping,'$.projection')=1"
                 )).fetchall()}
                 recoveries = {r[0] for r in await (await db.execute("SELECT session_id FROM unified_runtime_links WHERE json_extract(mapping,'$.recovery_from') IS NOT NULL")).fetchall()}
-            for s in sessions:
-                s.update(_session_identity(await _load_settings(s["session_id"])))
-                if s["session_id"] in copies:
-                    s["sync_copy"] = copies[s["session_id"]]
-                if s["session_id"] in recoveries:
-                    s["sync_recovery"] = True
-            # デフォルトセッションがまだ無い場合でも空で返す
-            return {"sessions": sessions}
+        identities = {}
+        for s in sessions:
+            sid = s["session_id"]
+            setting = _settings_from_row(sid, settings.get(sid, settings.get("__global__")))
+            ref = setting.library_binding.character if setting.library_binding else None
+            identity_key = (setting.character_id, setting.world_id, ref.id if ref else None, ref.revision if ref else None)
+            if identity_key not in identities:
+                identities[identity_key] = _session_identity(setting)
+            s.update(identities[identity_key])
+            if sid in copies:
+                s["sync_copy"] = copies[sid]
+            if sid in recoveries:
+                s["sync_recovery"] = True
+        # デフォルトセッションがまだ無い場合でも空で返す
+        return {"sessions": sessions}
     except generations.Conflict as e:
         return JSONResponse(status_code=409, content={"error": str(e)})
     except Exception as e:

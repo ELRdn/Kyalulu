@@ -94,13 +94,80 @@ async def test_one_shot_owner_revision_and_durable_replay(tmp_path):
         assert calls == 1
 
         revision = (await api.get(f"/api/chat/context/{sid}")).json()["history_revision"]
+        snapshot = (await api.get("/api/chat/history", params={"session_id": sid, "with_revision": True})).json()
+        assert snapshot["history"] == history and snapshot["history_revision"] == revision
         append = intent(session_id=sid, character_id=None, history_revision="0" * 64)
         assert (await api.post("/api/chat/start/stream", json=append)).json()["code"] == "history_revision_conflict"
         append["history_revision"] = revision
         second = events(await api.post("/api/chat/start/stream", json=append))
+        quote = next(data for kind, data in second if kind == "quote")
+        assert quote["credit_reservation"] and 0 < quote["max_credits"] <= append["max_credits"]
         assert second[-1][0] == "done" and calls == 2
         assert events(await api.post("/api/chat/start/stream", json=append))[-1][1]["assistant_id"] == second[-1][1]["assistant_id"]
         assert calls == 2 and [row["charged_credits"] for row in operations(app, owner)] == [1, 1]
+    await drain_backups(app, owner)
+
+
+@pytest.mark.asyncio
+async def test_one_shot_regeneration_fences_history_and_replays_one_replacement(tmp_path):
+    calls = 0
+
+    def respond(_):
+        nonlocal calls
+        calls += 1
+        output = {**json.loads(VALID_OUTPUT), "reply": f"Fixture reply {calls}."}
+        return generation_response(json.dumps(output), {"prompt_tokens": 10, "completion_tokens": 5, "cost": .00001})
+
+    app = create_app(config(tmp_path), transport=httpx.MockTransport(respond))
+    owner = enroll(app)
+    opening = intent()
+    sid = opening["session_id"]
+    async with client(app, owner) as api:
+        first = events(await api.post("/api/chat/start/stream", json=opening))[-1][1]
+        params = {"session_id": sid, "with_revision": True}
+        before = (await api.get("/api/chat/history", params=params)).json()
+        replacement = intent(session_id=sid, character_id=None, history_revision=before["history_revision"],
+                             regenerate_message_id=first["assistant_id"], system_prompt="Use a concise reply.")
+        url = "/api/chat/start/stream"
+        mismatch = await api.post(url, json={**replacement, "text": "Different user message"})
+        assert mismatch.status_code == 409 and calls == 1
+        final_event, result = events(await api.post(url, json=replacement))[-1]
+        assert final_event == "done"
+        after = (await api.get("/api/chat/history", params=params)).json()
+        assert after["history_revision"] != before["history_revision"]
+        assert [message["role"] for message in after["history"]] == ["assistant", "user", "assistant"]
+        assert [message["id"] for message in after["history"][-2:]] == [first["user_id"], result["assistant_id"]]
+        assert result["assistant_id"] == first["assistant_id"] and result["charged_credits"] == 1
+        assert after["history"][-1]["content"] == result["full"] == "Fixture reply 2."
+        replay = events(await api.post(url, json=replacement))[-1][1]
+        assert replay["assistant_id"] == result["assistant_id"]
+        assert (await api.post(url, json={**replacement, "system_prompt": "Different instruction"})).status_code == 409
+        assert calls == 2 and [row["charged_credits"] for row in operations(app, owner)] == [1, 1]
+    await drain_backups(app, owner)
+
+
+@pytest.mark.asyncio
+async def test_advertised_standard_ceiling_covers_an_existing_chat_above_opening_limit(tmp_path):
+    app = create_app(config(tmp_path), transport=httpx.MockTransport(lambda _: generation_response(
+        VALID_OUTPUT, {"prompt_tokens": 10, "completion_tokens": 5, "cost": .00001})))
+    owner = enroll(app)
+    opening = intent()
+    sid = opening["session_id"]
+    app.state.store.admin_grant(owner, 1000, "follow-up-bound-fixture")
+    async with client(app, owner) as api:
+        assert events(await api.post("/api/chat/start/stream", json=opening))[-1][0] == "done"
+        params = {"session_id": sid, "with_revision": True}
+        revision = (await api.get("/api/chat/history", params=params)).json()["history_revision"]
+        followup = intent(session_id=sid, character_id=None, history_revision=revision, text="a note " * 1500)
+        url = "/api/chat/start/stream"
+        rejected = await api.post(url, json=followup)
+        assert rejected.status_code == 409 and rejected.json()["code"] == "quote_not_accepted"
+        models = (await api.get("/api/models")).json()["models"]
+        ceiling = next(model["one_shot_max_credits"] for model in models if model["id"] == "cloud-standard")
+        accepted = events(await api.post(url, json={**followup, "max_credits": ceiling}))
+        held = next(data for event, data in accepted if event == "quote")
+        assert 500 < held["max_credits"] <= ceiling
+        assert accepted[-1][0] == "done" and accepted[-1][1]["charged_credits"] == 1
     await drain_backups(app, owner)
 
 
@@ -137,6 +204,15 @@ async def test_preview_failure_preserves_atomic_opening_and_accounts_once(tmp_pa
         path = CloudStorageContext.for_owner(app.state.store.config.root / "tenants", owner).directory / "data.db"
         with closing(sqlite3.connect(path)) as db:
             assert db.execute("SELECT count(*) FROM session_settings WHERE session_id=?", (sid,)).fetchone()[0] == 0
+        # These reads can observe committed state during a reply. A new snapshot
+        # has to wait for a clean generation state, so return its 409 promptly.
+        for route in ("/api/chat/sessions", "/api/chat/history", "/api/cloud/profile"):
+            result = await asyncio.wait_for(api.get(route), 2)
+            assert result.status_code == 200
+        result = await asyncio.wait_for(api.get("/api/cloud/sync/snapshot"), 2)
+        assert result.status_code == 409 and result.json()["code"] == "stop_generation_before_sync"
+        result = await asyncio.wait_for(api.post("/api/cloud/sync/transfers", json={"direction": "download"}), 2)
+        assert result.status_code == 409 and result.json()["code"] == "stop_generation_before_sync"
         if failure == "cancel":
             result = await api.post(f"/api/chat/generations/{gen}/cancel", params={"session_id": sid})
             assert result.json()["status"] == "cancelled"
@@ -150,6 +226,66 @@ async def test_preview_failure_preserves_atomic_opening_and_accounts_once(tmp_pa
         assert (await api.get("/api/chat/history", params={"session_id": sid})).json() == {"history": []}
         [op] = operations(app, owner)
         assert op["state"] == "failed" and op["charged_credits"] == 0 and op["actual_cost"] > 0 and calls == 1
+
+
+@pytest.mark.asyncio
+async def test_preview_remains_provisional_until_usage_and_stream_terminator(tmp_path):
+    awaiting_usage, release_usage = asyncio.Event(), asyncio.Event()
+    awaiting_done, release_done = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            content = {"model": DEEPSEEK, "provider": "InferenceNet", "choices": [
+                {"delta": {"content": VALID_OUTPUT}, "finish_reason": "stop"}]}
+            yield f"data: {json.dumps(content)}\n\n".encode()
+            awaiting_usage.set()
+            await release_usage.wait()
+            usage = {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": .00001}}
+            yield f"data: {json.dumps(usage)}\n\n".encode()
+            awaiting_done.set()
+            await release_done.wait()
+            yield b"data: [DONE]\n\n"
+
+    def respond(_):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, stream=Stream())
+
+    app = create_app(config(tmp_path), transport=httpx.MockTransport(respond))
+    owner = enroll(app)
+    body = intent()
+    sid, gen = body["session_id"], body["generation_id"]
+    url = "/api/chat/start/stream"
+    async with client(app, owner) as api:
+        pending = asyncio.create_task(api.post(url, json=body))
+        try:
+            for boundary, release in ((awaiting_usage, release_usage), (awaiting_done, release_done)):
+                await asyncio.wait_for(boundary.wait(), 10)
+                assert not pending.done()
+                updates = app.state.jobs.updates[owner, gen].events
+                assert ("delta", {"text": "hello"}) in updates
+                assert not any(kind == "progress" and data["stage"] == "save" for kind, data in updates)
+                assert (await api.get("/api/chat/history", params={"session_id": sid})).json() == {"history": []}
+                with app.state.store.read() as db:
+                    assert db.execute("SELECT count(*) FROM fund_holds WHERE owner=?", (owner,)).fetchone()[0] == 1
+                release.set()
+            output = events(await asyncio.wait_for(pending, 10))
+        finally:
+            release_usage.set()
+            release_done.set()
+            if not pending.done():
+                await pending
+        assert output[-1][0] == "done" and output[-1][1]["charged_credits"] == 1
+        replay = events(await api.post(url, json=body))
+        assert replay[-1][0] == "done"
+        for field in ("session_id", "generation_id", "user_id", "assistant_id", "reply", "state", "charged_credits"):
+            assert replay[-1][1][field] == output[-1][1][field]
+        history = (await api.get("/api/chat/history", params={"session_id": sid})).json()["history"]
+        assert [row["role"] for row in history] == ["assistant", "user", "assistant"]
+        [op] = operations(app, owner)
+        assert op["charged_credits"] == 1 and op["state"] == "completed" and calls == 1
+    await drain_backups(app, owner)
 
 
 @pytest.mark.asyncio

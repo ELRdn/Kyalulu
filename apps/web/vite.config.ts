@@ -1,5 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import sharp from 'sharp';
+import { officialPortraitNames, officialPortraitWidths } from './src/lib/officialPortraits';
 import { createHash } from "node:crypto";
 import { readFile, writeFile, mkdir, readdir, copyFile, unlink } from "node:fs/promises";
 import { realpathSync } from 'node:fs';
@@ -120,9 +122,22 @@ function shellPrecache(mobile = false, device = false, relay = ''): Plugin {
         await writeFile(resolve(outDir,'device/index.html'),html.replace('<head>','<head><base href="../">'));
         runtimeFiles.push('device/index.html');
       }
+      const offlinePortraits: string[] = [];
+      const icons = resolve(outDir, 'icons');
+      const previouslyCached = ['rei-senpai', 'shion-butler-1', 'mocha-1'];
+      for (const name of officialPortraitNames) {
+        const source = resolve(root, 'public/icons', name + '.png');
+        const offline = device && previouslyCached.includes(name);
+        if (offline) offlinePortraits.push(`icons/${name}.png`);
+        for (const width of officialPortraitWidths) {
+          const filename = `${name}-${width}.webp`;
+          await sharp(source).resize({ width }).webp({ quality: 80 }).toFile(resolve(icons, filename));
+          if (offline) offlinePortraits.push(`icons/${filename}`);
+        }
+      }
       const files = ["index.html", "theme-init.js", "manifest.webmanifest", "apple-touch-icon.png", "favicon.ico", "favicon-32.png", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png",
         ...(runtime ? ['migration/index.html'] : []),
-        ...(device ? ['icons/rei-senpai.png', 'icons/shion-butler-1.png', 'icons/mocha-1.png'] : []),
+        ...offlinePortraits,
         ...["face-default", "face-excited", "face-shy", "face-sleep", "face-smile", "pose-cry", "pose-float", "pose-wave"].map(name => `mascot/v2/${name}.webp`),
         ...Object.keys(bundle).filter((name) => /\.(js|css|wasm)$/.test(name)),
         ...runtimeFiles,
@@ -161,6 +176,7 @@ export default defineConfig(({ mode, command }) => {
   return {
   // History routes need root-absolute assets; the mobile Pages shell stays relative.
   base: mode === 'mobile' ? "./" : "/",
+  define: { 'import.meta.env.KYALULU_RESPONSIVE_PORTRAITS': JSON.stringify(command === 'build') },
   resolve: { alias: sdk ? [{ find: /^@wllama\/wllama$/, replacement: sdk }] : [] },
   plugins: [react(), ...(mode === 'mobile' ? [{ name: 'kyalulu-mobile-entry', transformIndexHtml: { order: 'pre' as const, handler: (html: string) => html.replace('/src/main.tsx', '/src/mobile/main.tsx').replace('<title>Kyalulu — キャラクターと物語をつむぐ場所</title>', '<title>Kyalulu Mobile — スマホで動くキャラクターAI</title>') } }] : []),
     ...(mode === 'native' ? [{ name: 'kyalulu-native-entry', transformIndexHtml: { order: 'pre' as const, handler: (html: string) => html.replace('<head>', '<head><meta name="kyalulu-ui" content="native">') } }] : []),

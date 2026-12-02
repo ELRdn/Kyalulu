@@ -2,6 +2,7 @@
 
 import asyncio
 import anyio
+import hashlib
 import json
 import re
 import time
@@ -9,7 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from uuid import uuid4
 from urllib.parse import urlsplit
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse, FileResponse, HTMLResponse
 from fastapi.routing import APIRoute
 from sse_starlette.sse import EventSourceResponse
@@ -21,7 +22,7 @@ from .billing import StripeBilling
 from .config import CloudConfig
 from .account_profile import AccountProfile
 from .contracts import PLANS
-from .generation import CloudGenerations, CloudChat, OneShotChat
+from .generation import CloudGenerations, CloudChat, OneShotChat, standard_credit_ceiling
 from .queue import GenerationQueue
 from .safety import declared_sfw
 from .store import CloudStore, CloudError, digest, fingerprint, run_attached_transaction
@@ -31,6 +32,8 @@ from .router import backend_block, public_route, require_current_consent
 from .router import public_routes
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+HASHED_VITE_ASSET = re.compile(r"/assets/[\w.-]+-[a-zA-Z0-9_-]{8}\.(?:js|css)")
+OFFICIAL_PORTRAIT = re.compile(r"/icons/(?:mocha-[12]|rei-senpai|shion-butler-[12])(?:\.png|-(?:128|384|768)\.webp)")
 HASHED_ONLINE_ASSET = re.compile(
     r"/_next/static/(?:chunks|css)/(?:[^/]+/)*(?:[^/]+[.-])?[0-9a-f]{16}\.(?:js|css)"
 )
@@ -150,14 +153,14 @@ def create_app(config=None, *, transport=None, ad_provider=None):
 
         task.add_done_callback(enqueue)
 
-    async def pending():
+    async def pending(code="stop_generation_before_editing"):
         import aiosqlite
 
         async with aiosqlite.connect(get_db_path(storage.DB_PATH)) as db:
             if await (
                 await db.execute("SELECT 1 FROM generations WHERE status='pending'")
             ).fetchone():
-                raise CloudError("stop_generation_before_editing", 409)
+                raise CloudError(code, 409)
 
     async def screen(owner, value, images=(), *, allow_assets=False):
         declared_sfw(value, allow_assets=allow_assets and config.image_storage_enabled)
@@ -166,6 +169,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         if len(json.dumps(value, ensure_ascii=False).encode()) > 60_000:
             raise CloudError("safety_input_too_large", 413)
 
+    card_path = re.compile(r"/api/cloud/public/characters/[a-z0-9][a-z0-9_-]{0,79}")
     class Boundary:
         def __init__(self, app):
             self.app = app
@@ -182,7 +186,8 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                 or re.fullmatch(r"/api/community/(?:works(?:/[^/]+(?:/comments)?)?|authors/[^/]+)", request.url.path) is not None
                 or re.fullmatch(r'/api/cloud/app/works(?:/[^/]+)?', request.url.path) is not None
             )
-            public = request.url.path in {
+            public_card = request.method == "GET" and card_path.fullmatch(request.url.path) is not None
+            public = public_card or request.url.path in {
                 "/api/health",
                 "/api/mobile/status",
                 "/api/cloud/status",
@@ -192,9 +197,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                 "/api/cloud/billing/webhook",
                 "/api/cloud/app/rewards/webhook",
                 "/api/cloud/app/eligibility",
-            } or (request.method == "GET" and re.fullmatch(
-                r"/api/cloud/public/characters/[a-z0-9][a-z0-9_-]{0,79}", request.url.path
-            ) is not None)
+            }
             try:
                 if request.headers.get("host") != urlsplit(config.origin).netloc:
                     raise CloudError("invalid_host", 400)
@@ -231,20 +234,29 @@ def create_app(config=None, *, transport=None, ad_provider=None):
 
                 async def private_send(message):
                     if message["type"] == "http.response.start":
+                        # This route serves only release-owned general-audience cards.
+                        cacheable_card = public_card and message["status"] in {200, 304}
                         headers = [
                             (k, v)
                             for k, v in message.get("headers", [])
-                            if k.lower() != b"cache-control"
+                            if k.lower() != b"cache-control" or cacheable_card
                         ]
-                        if request.url.path.startswith('/api/'):
+                        if cacheable_card:
+                            cache = None
+                        elif request.url.path.startswith('/api/'):
                             cache = b"no-store"
                         elif message["status"] in {200, 206, 304} and HASHED_ONLINE_ASSET.fullmatch(request.url.path):
                             # Packaged and retained chunk names identify immutable bytes.
                             cache = b"private, max-age=31536000, immutable"
+                        elif message["status"] in {200, 206, 304} and HASHED_VITE_ASSET.fullmatch(request.url.path):
+                            cache = b"public, max-age=31536000, immutable"
+                        elif message["status"] in {200, 206, 304} and OFFICIAL_PORTRAIT.fullmatch(request.url.path):
+                            cache = b"public, no-cache"
                         else:
                             cache = b"no-store, no-transform"
+                        if cache is not None:
+                            headers.append((b"cache-control", cache))
                         headers += [
-                            (b"cache-control", cache),
                             (b"x-content-type-options", b"nosniff"),
                             (b"referrer-policy", b"no-referrer"),
                         ]
@@ -422,13 +434,21 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         return await community_call(request,community.report,body.get("work_id"),body.get("reason"))
 
     @app.get("/api/cloud/public/characters/{character_id}")
-    async def public_character(character_id: str, opening: bool = False):
+    async def public_character(character_id: str, request: Request, opening: bool = False):
         from python.cloud.public_pages import official_character
 
         card = official_character(character_id, include_opening=opening)
         if card is None:
             raise CloudError("character_not_found", 404)
-        return card
+        response = JSONResponse(card)
+        # Weak validation works for identity, gzip and zstd representations.
+        tag = '"' + hashlib.sha256(response.body).hexdigest() + '"'
+        headers = {"cache-control": "public, no-cache", "etag": "W/" + tag}
+        if any(candidate.strip().removeprefix("W/") in {"*", tag}
+               for candidate in request.headers.get("if-none-match", "").split(",")):
+            return Response(status_code=304, headers=headers)
+        response.headers.update(headers)
+        return response
 
     @app.get("/source.tar.gz")
     async def corresponding_source():
@@ -551,6 +571,7 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                     "provider_type": r["provider"],
                     "provider_model": r["model"],
                     "context_length": 32768,
+                    **({"one_shot_max_credits": standard_credit_ceiling(config)} if r["id"] == "cloud-standard" else {}),
                     **{key: r[key] for key in ("available", "unavailable_reason", "upstream", "reasoning_effort",
                         "reasoning_summary_supported", "pricing", "privacy_note", "service_tier", "retains_prompts",
                         "training", "training_consent_required") if key in r},
@@ -712,12 +733,21 @@ def create_app(config=None, *, transport=None, ad_provider=None):
     @app.get("/api/cloud/sync/snapshot")
     async def sync_export(request: Request):
         owner = request.state.owner
-        async with locks.setdefault(owner, asyncio.Lock()):
+        lock = locks.setdefault(owner, asyncio.Lock())
+        if lock.locked():
+            # The snapshot already rejects pending generations. Check before waiting for the provider.
+            await pending("stop_generation_before_sync")
+        async with lock:
             selected = request.query_params.getlist("session") or None
-            return {
-                **sync.revision(owner),
-                "snapshot": export_snapshot(get_db_path(storage.DB_PATH), selected),
-            }
+            path = get_db_path(storage.DB_PATH)
+
+            def capture():
+                return JSONResponse({
+                    **sync.revision(owner),
+                    "snapshot": export_snapshot(path, selected),
+                })
+
+            return await anyio.to_thread.run_sync(capture)
 
     @app.post("/api/cloud/sync/snapshot")
     async def sync_push(request: Request):
@@ -792,8 +822,12 @@ def create_app(config=None, *, transport=None, ad_provider=None):
     @app.post("/api/cloud/sync/transfers")
     async def transfer_begin(request: Request):
         owner, body = request.state.owner, await request.json()
-        async with locks.setdefault(owner, asyncio.Lock()):
-            await pending()
+        lock = locks.setdefault(owner, asyncio.Lock())
+        if lock.locked():
+            # Reject a busy snapshot without waiting for the provider.
+            await pending("stop_generation_before_sync")
+        async with lock:
+            await pending("stop_generation_before_sync")
             selected = body.get("selected_sessions")
             path = get_db_path(storage.DB_PATH)
             if body.get("direction") == "download":
@@ -838,7 +872,10 @@ def create_app(config=None, *, transport=None, ad_provider=None):
 
     @app.get("/api/cloud/sync/transfers/{transfer_id}/pages/{index}")
     async def transfer_download(transfer_id: str, index: int, request: Request):
-        return transfers.page(request.state.owner, transfer_id, index)
+        owner = request.state.owner
+        # Pages are immutable once ready, and page() fences erasure with a control-store
+        # transaction. The owner lock would stall sync behind a running generation.
+        return await anyio.to_thread.run_sync(lambda: JSONResponse(transfers.page(owner, transfer_id, index)))
 
     @app.post("/api/cloud/sync/transfers/{transfer_id}/commit")
     async def transfer_commit(transfer_id: str, request: Request):
@@ -872,16 +909,37 @@ def create_app(config=None, *, transport=None, ad_provider=None):
         return {"backups": backups.list(request.state.owner)}
 
     @app.get("/api/cloud/export")
-    async def manual_export(request: Request):
+    async def manual_export(request: Request, check: bool = False):
         from .exports import build_export
         from starlette.background import BackgroundTask
         import shutil
 
         owner = request.state.owner
-        async with locks.setdefault(owner, asyncio.Lock()):
+        lock = locks.setdefault(owner, asyncio.Lock())
+        # A reply holds this lock across provider I/O. An export already forbids
+        # pending generations, so report that conflict instead of queuing behind it.
+        # Short holders (writes, post-reply backups) are still waited for, and the
+        # pending check repeats in case a reply takes the lock while we wait.
+        deadline = asyncio.get_running_loop().time() + 20
+        while True:
+            if lock.locked():
+                await pending("stop_generation_before_sync")
+            try:
+                async with asyncio.timeout(0.2):
+                    await lock.acquire()
+                break
+            except TimeoutError:
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise CloudError("export_busy", 409)
+        try:
+            if check:
+                await pending("stop_generation_before_sync")
+                return Response(status_code=204)
             file = await asyncio.to_thread(
                 build_export, get_db_path(storage.DB_PATH), config.root / "exports" / owner
             )
+        finally:
+            lock.release()
         return FileResponse(
             file,
             media_type="application/zip",
@@ -891,9 +949,12 @@ def create_app(config=None, *, transport=None, ad_provider=None):
 
     @app.post("/api/cloud/backups/{backup_id}/restore")
     async def restore(backup_id: str, request: Request):
-        async with locks.setdefault(request.state.owner, asyncio.Lock()):
+        owner = request.state.owner
+        lock = locks.setdefault(owner, asyncio.Lock())
+        if lock.locked():
             await pending()
-            owner = request.state.owner
+        async with lock:
+            await pending()
             path = get_db_path(storage.DB_PATH)
             initialized.pop(owner, None)
             backups.restore(owner, backup_id, path)
@@ -978,9 +1039,14 @@ def create_app(config=None, *, transport=None, ad_provider=None):
                         raise CloudError("cloud_sfw_only", 403)
                     response = await handler(request)
                 else:
-                    async with locks.setdefault(owner, asyncio.Lock()):
-                        if ((request.method == "POST" and route_path == "/library") or
-                            (request.method == "PUT" and route_path == "/library/{item_id}")):
+                    lock = locks.setdefault(owner, asyncio.Lock())
+                    library_save = ((request.method == "POST" and route_path == "/library") or
+                                    (request.method == "PUT" and route_path == "/library/{item_id}"))
+                    # Saved library requests can replay before the in-lock pending check.
+                    if lock.locked() and not library_save:
+                        await pending()
+                    async with lock:
+                        if library_save:
                             from uuid import UUID
                             from pydantic import ValidationError
 

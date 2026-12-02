@@ -7,8 +7,8 @@ import { cloudJson, isCloud } from './cloud';
 import type { GenerationRecord } from "../../../../packages/schemas/src";
 import type { LibraryBinding } from '../../../../packages/schemas/src/portable';
 import { ChatContextSchema, GenerationProgressSchema, type GenerationProgress } from '../../../../packages/schemas/src';
-import { cloudEpoch } from './cloudMode';
-import { validCloudQuote, type CloudQuote, type QuoteConfirmation } from './quoteConsent';
+import { cloudEpoch, cloudOwner } from './cloudMode';
+import { validCloudQuote, validCloudQuoteDisplay, type CloudQuoteDisplay, type QuoteConfirmation } from './quoteConsent';
 import { recordClientTimings, readClientTimings, type ClientTimings } from './clientTimings';
 import { checkedJson } from './apiJson';
 import { injectSessionIntro, saveSessionSettings } from './sessionSetup';
@@ -32,6 +32,7 @@ export type ModelInfo = {
   retains_prompts?: boolean;
   training?: boolean;
   training_consent_required?: boolean;
+  one_shot_max_credits?: number;
   service_tier?: string | null;
 };
 
@@ -215,11 +216,25 @@ export function sessionTitle(s: Pick<SessionInfo, "session_id" | "character_name
 
 const API_BASE_STREAM = ""; // Same-origin SSE through the tested Vite proxy.
 
-export async function fetchHistory(sessionId?: string, signal?: AbortSignal): Promise<(ChatMessage & { id?: number; model_id?: string; created_at?: string; session_id?: string })[]> {
-  const url = sessionId ? `/api/chat/history?session_id=${encodeURIComponent(sessionId)}&t=${Date.now()}` : `/api/chat/history?t=${Date.now()}`;
+type HistoryMessage = ChatMessage & { id?: number; model_id?: string; created_at?: string; session_id?: string };
+
+async function historySnapshot(sessionId?: string, signal?: AbortSignal, withRevision = false) {
+  const query = new URLSearchParams({ t: String(Date.now()) });
+  if (sessionId) query.set('session_id', sessionId);
+  if (withRevision) query.set('with_revision', 'true');
+  const url = '/api/chat/history?' + query;
   const r = await fetch(url, { signal, cache: "no-store", headers: { "Cache-Control": "no-cache" } });
   const j = await checkedJson(r);
-  return j.history ?? [];
+  return { history: (j.history ?? []) as HistoryMessage[],
+    revision: typeof j.history_revision === 'string' && /^[a-f0-9]{64}$/.test(j.history_revision) ? j.history_revision as string : undefined };
+}
+
+export async function fetchHistory(sessionId?: string, signal?: AbortSignal): Promise<HistoryMessage[]> {
+  return (await historySnapshot(sessionId, signal)).history;
+}
+
+export function fetchCloudHistory(sessionId: string, signal?: AbortSignal) {
+  return historySnapshot(sessionId, signal, true);
 }
 export type HistoryPage={session_id:string;history:(ChatMessage&{id?:number;created_at?:string;session_id?:string})[];
   revision:number;body_token:string|null;total:number;start:number;end:number;previous?:ConversationPageCursor;next?:ConversationPageCursor};
@@ -283,8 +298,13 @@ export type SessionSettings = {
   library_binding?: LibraryBinding | null;
 };
 
-export async function fetchSettings(sessionId: string): Promise<SessionSettings> {
-  const r = await fetch(`/api/chat/settings?session_id=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+export type TakeChatStartup = (sessionId: string) => {
+  history: ReturnType<typeof fetchCloudHistory>;
+  settings: ReturnType<typeof fetchSettings>;
+} | undefined;
+
+export async function fetchSettings(sessionId: string, signal?: AbortSignal): Promise<SessionSettings> {
+  const r = await fetch(`/api/chat/settings?session_id=${encodeURIComponent(sessionId)}`, { cache: "no-store", signal });
   const j = await checkedJson(r);
   return {
     session_id: j.session_id ?? sessionId,
@@ -540,13 +560,13 @@ export async function cancelGeneration(generationId: string, sessionId: string, 
 export function streamChat(
   model_id: string,
   messages: ChatMessage[],
-  opts: { temperature?: number | null; system_prompt?: string | null; session_id?: string; generation_id?: string; regenerate_message_id?: number; allow_nsfw?: boolean; route_profile?:'auto'|'structured'|'contributor';contributor_training_consent?:boolean; provider_training_consent?:boolean; context_mode?: 'stored'; history_revision?: string; quoteResolvesHistory?: boolean } = {},
+  opts: { temperature?: number | null; system_prompt?: string | null; session_id?: string; generation_id?: string; regenerate_message_id?: number; allow_nsfw?: boolean; route_profile?:'auto'|'structured'|'contributor';contributor_training_consent?:boolean; provider_training_consent?:boolean; context_mode?: 'stored'; history_revision?: string; quoteResolvesHistory?: boolean; oneShotCeiling?: number } = {},
   handlers: {
     onToken: (t: string) => void;
     onMeta?: (m: unknown) => void;
     onProgress?: (progress: GenerationProgress) => void;
     confirmQuote?: QuoteConfirmation;
-    onQuote?: (quote: CloudQuote) => void;
+    onQuote?: (quote: CloudQuoteDisplay) => void;
     onDispatch?: () => void;
     onTiming?: (timings: ClientTimings) => void;
     onReset?: (full: string) => void;
@@ -560,27 +580,35 @@ export function streamChat(
   let rejected = false;
   const cloud = isCloud();
   const identity = cloudEpoch();
+  const owner = cloudOwner();
   const target = executionTarget();
   const stillCurrent = () => !controller.signal.aborted && target === executionTarget() && (!cloud || cloudEpoch() === identity);
   const timings: ClientTimings = { context_fetch_ms: null, quote_fetch_ms: null, quote_consent_ms: null, post_to_first_body_ms: null, post_to_full_ms: null };
   let postAt = 0;
   const firstBody = (body: string) => { if (body && timings.post_to_first_body_ms === null) timings.post_to_first_body_ms = performance.now() - postAt; };
   (async () => {
-    const { quoteResolvesHistory, ...generationOptions } = opts;
+    const { quoteResolvesHistory, oneShotCeiling, ...generationOptions } = opts;
     const request = { model_id, messages: messages.map(({ role, content }) => ({ role, content })), ...generationOptions, generation_id: opts.generation_id ?? crypto.randomUUID(), stream: true };
+    const latest = messages.at(-1);
+    const oneShot = cloud && owner && target === 'cloud' && model_id === 'cloud-standard' && opts.context_mode === 'stored'
+      && opts.session_id && opts.history_revision && !opts.allow_nsfw && opts.route_profile !== 'contributor'
+      && oneShotCeiling !== undefined && latest?.role === 'user' && latest.content.length <= 12000 && latest.content.trim()
+      ? { model_id, session_id: opts.session_id, generation_id: request.generation_id, text: latest.content,
+        history_revision: opts.history_revision, max_credits: oneShotCeiling, regenerate_message_id: opts.regenerate_message_id,
+        system_prompt: opts.system_prompt, temperature: opts.temperature, route_profile: opts.route_profile }
+      : null;
     const reportTiming = () => {
       if (cloudEpoch() !== identity) return;
       recordClientTimings(request.generation_id, timings);
       if (stillCurrent()) handlers.onTiming?.({ ...timings });
     };
     let quote: {quote_id?: string; max_credits?: number} = {};
-    if (cloud) {
+    if (cloud && !oneShot) {
       // Provider training consent comes only from this send's confirmed quote.
       delete request.provider_training_consent;
       try {
         const resolveHistory = opts.context_mode === 'stored' && quoteResolvesHistory === true && opts.history_revision === undefined;
         if (opts.context_mode === 'stored') {
-          const latest = messages.at(-1);
           if (!latest || latest.role !== 'user') throw Error('送信する発言を確認できません。');
           request.messages = [{ role: latest.role, content: latest.content }];
           if (!resolveHistory && request.history_revision === undefined) {
@@ -621,16 +649,18 @@ export function streamChat(
       } catch(error) {rejected=true;handlers.onRejected?.();throw error;}
     }
     postAt = performance.now(); handlers.onDispatch?.();
-    const response = await fetch(`${API_BASE_STREAM}/api/chat/stream`, {
+    const response = await fetch(`${API_BASE_STREAM}/api/chat/${oneShot ? 'start/stream' : 'stream'}`, {
       method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       signal: controller.signal,
-      body: JSON.stringify({...request,...quote}),
+      body: JSON.stringify(oneShot ?? {...request,...quote}),
     });
     if (!response.ok || !response.body) {
       rejected = [400, 401, 403, 422].includes(response.status);
       if (rejected) handlers.onRejected?.();
       const error = await response.json().catch(() => null) ?? {};
-      if (response.status === 409 && error.code === 'history_revision_conflict') {
+      if (response.status === 409 && error.code === 'history_revision_conflict' ||
+          oneShot && ([402, 413, 429].includes(response.status) ||
+            ['quote_not_accepted', 'regeneration_conflict', 'generation_context_changed'].includes(error.code))) {
         rejected = true;
         handlers.onRejected?.();
       }
@@ -640,12 +670,20 @@ export function streamChat(
     const text = new TextDecoder();
     const parser = new SSEDecoder();
     let terminal = false;
+    let verified = !oneShot;
     try {
       while (!terminal) {
         const { done, value } = await reader.read();
         for (const event of parser.feed(text.decode(value, { stream: !done }), done)) {
           if (terminal || !stillCurrent()) break;
           const data = JSON.parse(event.data);
+          if (!verified) {
+            if (event.event !== 'meta' || data.owner !== owner || data.session_id !== request.session_id ||
+                data.generation_id !== request.generation_id || data.model_id !== model_id) {
+              throw Error('The stream does not match this account and send.');
+            }
+            verified = true;
+          }
           if (event.event === "token" && !cloud) { firstBody(data.token ?? ''); handlers.onToken(data.token ?? ""); }
           else if (event.event === "reset" && !cloud) { firstBody(data.full ?? ''); handlers.onReset?.(data.full ?? ""); }
           else if (event.event === "delta" && cloud) {
@@ -656,8 +694,12 @@ export function streamChat(
             }
           }
           else if (event.event === "meta") handlers.onMeta?.(data);
+          else if (event.event === "quote" && oneShot && validCloudQuoteDisplay(data)) handlers.onQuote?.(data);
           else if (event.event === 'progress') handlers.onProgress?.(GenerationProgressSchema.parse(data));
           else if (event.event === "done") {
+            if (oneShot && (data.generation_id !== request.generation_id || data.session_id !== request.session_id)) {
+              throw Error('The result does not match this send.');
+            }
             terminal = true;
             const completedAt = performance.now() - postAt;
             if (data.full && timings.post_to_first_body_ms === null) timings.post_to_first_body_ms = completedAt;

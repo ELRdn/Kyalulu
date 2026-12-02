@@ -81,9 +81,12 @@ async def remote(config, path, *, method="GET", body=None):
         raise ValueError("同期データが大きすぎます")
     if response.status_code == 409:
         try:
-            stale = response.json().get("error") == "transfer_source_changed_restart_download"
+            code = response.json().get("error")
         except (ValueError, AttributeError):
-            stale = False
+            code = None
+        if code == "stop_generation_before_sync":
+            return {"retry_after_generation": True, "error": code}
+        stale = code == "transfer_source_changed_restart_download"
         return {
             "conflict": True,
             "error": ("会話データが更新・削除されたため、転送を停止しました。最新データの取得をやり直してください。" if stale else
@@ -158,7 +161,7 @@ async def push():
                 "image_consent": config.get("image_consent") is True,
             },
         )
-        if result.get("conflict"):
+        if result.get("conflict") or result.get("retry_after_generation"):
             return JSONResponse(result, status_code=409)
         transfer = result["transfer_id"]
         try:
@@ -213,7 +216,7 @@ async def adopt():
             method="POST",
             body={"direction": "download", "selected_sessions": selected},
         )
-        if result.get("conflict"):
+        if result.get("conflict") or result.get("retry_after_generation"):
             return JSONResponse(result, status_code=409)
         if result.get("deleted"):
             raise ValueError("クラウドコピーは削除されています")

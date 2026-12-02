@@ -281,7 +281,7 @@ it('localizes retained profile/account failures and keeps unverified counts hidd
     fixture.language = language;
     const html = renderToStaticMarkup(profile({ cause: Error('Failed to fetch') }));
     expect(html).toContain(language === 'en' ? 'Your account could not be synced.' : '同期の途中でつまずいちゃった…');
-    expect(html).not.toContain('k-profile-stats');
+    expect(html.match(/k-profile-stat__value">—/g)).toHaveLength(3);
   }
   fixture.pending = 1;
   expect((edit() as any).props.action.props.disabled).toBe(true);

@@ -18,7 +18,24 @@ function Catalog(){
   const en=useLanguage()==='en',scope=publicationScope(),prefs=usePreferences(),[params,setParams]=useSearchParams(),rating=params.get('rating')==='adult'?'adult':'general';
   const [q,setQ]=useState(params.get('q')??''),[tag,setTag]=useState(''),[works,setWorks]=useState<PublishedWork[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(true),[retry,setRetry]=useState(0);
   const author=params.get('author')??'';useDocumentTitle(en?'Approved works':'承認済みの作品');
-  useEffect(()=>{const abort=new AbortController();setLoading(true);setWorks([]);setError('');const timer=setTimeout(()=>void fetchPublishedWorks(q,tag,rating,author,abort.signal).then(value=>{if(!abort.signal.aborted&&scope===publicationScope())setWorks(value);}).catch(error=>{if(!abort.signal.aborted)setError(publicationError(error,en));}).finally(()=>{if(!abort.signal.aborted)setLoading(false);}),250);return()=>{clearTimeout(timer);abort.abort();};},[q,tag,rating,author,retry,en]);
+  const [search, setSearch] = useState({ q, tag });
+  useEffect(() => {
+    if (q === search.q && tag === search.tag) return;
+    const timer = setTimeout(() => setSearch({ q, tag }), 250);
+    return () => clearTimeout(timer);
+  }, [q, tag, search]);
+  useEffect(() => {
+    const abort = new AbortController();
+    setLoading(true); setWorks([]); setError('');
+    void fetchPublishedWorks(search.q, search.tag, rating, author, abort.signal).then(value => {
+      if (!abort.signal.aborted && scope === publicationScope()) setWorks(value);
+    }).catch(error => {
+      if (!abort.signal.aborted) setError(publicationError(error, en));
+    }).finally(() => {
+      if (!abort.signal.aborted) setLoading(false);
+    });
+    return () => abort.abort();
+  }, [search, rating, author, retry, en, scope]);
   const featured=recommend(works,prefs,rating==='adult');
   return <div className="k-page"><h1>{en?'Approved works':'承認済みの作品'}</h1><p>{en?'Public versions are fixed snapshots. Your private Library remains separate.':'公開版は固定したスナップショットです。マイライブラリの原本とは別に保持します。'}</p><Link to="/publications">{en?'Your submissions and review':'送信した作品・審査'}</Link>
     <p><label>{en?'Audience':'表示区分'}<select value={rating} onChange={event=>{const next=new URLSearchParams(params);next.set('rating',event.target.value);setParams(next);}}><option value="general">{en?'General':'一般'}</option><option value="adult">{en?'Verified adult section':'成人確認済みの区分'}</option></select></label></p>

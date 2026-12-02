@@ -40,7 +40,11 @@ async function readResponse(response: Response) {
   return body;
 }
 
-export default function RuntimeGate({ children, pending }: { children: ReactNode; pending?: ReactNode }) {
+export default function RuntimeGate({ children, pending, takeInitialStatus, onInitialCloudAccess }: {
+  children: ReactNode; pending?: ReactNode;
+  takeInitialStatus?: () => Promise<Response | undefined> | undefined;
+  onInitialCloudAccess?: () => void;
+}) {
   const language=useLanguage(),en=language==='en';
   const route = useLocation();
   const navigate = useNavigate();
@@ -54,11 +58,13 @@ export default function RuntimeGate({ children, pending }: { children: ReactNode
   const [name, setName] = useState('Android');
   const mounted = useRef(false);
   const epoch = useRef(0);
-  const check = useCallback(async () => {
+  const initialCloudAccess = useRef(onInitialCloudAccess);
+  initialCloudAccess.current = onInitialCloudAccess;
+  const check = useCallback(async (initial?: Promise<Response | undefined>, startInitialReads = false) => {
     const attempt = ++epoch.current;
     setBusy(true);
     try {
-      const response = await apiFetch('/api/mobile/status', { signal: AbortSignal.timeout(10000) });
+      const response = (initial && await initial) ?? await apiFetch('/api/mobile/status', { signal: AbortSignal.timeout(10000) });
       const result = await readResponse(response);
       if (typeof result.remote_mode !== 'boolean' || typeof result.authenticated !== 'boolean') throw new Error('サーバーの応答を確認できません。Kyaluluのバージョンを確認してください。');
       if (!mounted.current || attempt!==epoch.current) return;
@@ -80,6 +86,7 @@ export default function RuntimeGate({ children, pending }: { children: ReactNode
           if (response.headers.get('X-Kyalulu-Next-Browse') === '1') delivery.current.add('browse');
           if (response.headers.get('X-Kyalulu-Next-Entry') === '1') delivery.current.add('entry');
         }
+        if (startInitialReads && result.cloud_mode === true && result.authenticated) initialCloudAccess.current?.();
         setAccess({ ...result, onlineRoutes: result.cloud_mode ? delivery.current : undefined });
         setError('');
       }
@@ -89,7 +96,7 @@ export default function RuntimeGate({ children, pending }: { children: ReactNode
   }, []);
   useEffect(() => {
     mounted.current = true;
-    void check();
+    void check(takeInitialStatus?.(), true);
     const required = () => {
       if (isCloud()) clearDeviceOwner();
       ++epoch.current; setCloudOwner(''); setBusy(false);
@@ -104,7 +111,7 @@ export default function RuntimeGate({ children, pending }: { children: ReactNode
     window.addEventListener('focus', online);
     document.addEventListener('visibilitychange', visible);
     return () => { mounted.current = false; ++epoch.current; window.removeEventListener('kyalulu-auth-required', required); window.removeEventListener('online', online); window.removeEventListener('focus', online); document.removeEventListener('visibilitychange', visible); };
-  }, [check, navigate]);
+  }, [check, navigate, takeInitialStatus]);
   const pair = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setError('');
     try {

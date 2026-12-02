@@ -400,6 +400,11 @@ async def run():
                     await page.evaluate("localStorage.setItem('kyalulu-first-chat-tutorial-v1','skipped')")
                     await page.goto(web_origin + "/chats/chat_" + str(uuid.uuid4()))
                     await page.wait_for_url("**/chats/*")
+                    # The selected PC is restored from IndexedDB after load; the chat
+                    # controls render only once it is, so apiFetch can route to it.
+                    await expect(page.get_by_role(
+                        "button", name="会話エンジンを選ぶ", exact=True
+                    )).to_be_visible(timeout=30000)
                     diagnostic = await api(
                         "/api/chat/settings?session_id=" + page.url.rsplit("/", 1)[1]
                     )

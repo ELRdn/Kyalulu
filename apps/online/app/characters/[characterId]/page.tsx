@@ -1,8 +1,7 @@
 import { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import Image from 'next/image';
-import mochaPortrait from '../../../../web/public/icons/mocha-1.png';
+import { officialPortraitSrcSet } from '../../../../web/src/lib/officialPortraits';
 import type { CharacterOpening } from '../../../../web/src/lib/characterHandoff';
 import CharacterComposer from './CharacterComposer';
 import { initialLanguage } from '../../language';
@@ -47,13 +46,16 @@ export default async function CharacterPage({ params, searchParams }: Props) {
     return <Screen path="/characters/:characterId" opening={query.start ? card?.opening : undefined} />;
   }
   const language = await initialLanguage();
+  const imageUrl = portrait(card);
+  const srcSet = process.env.NODE_ENV === 'production' ? officialPortraitSrcSet(imageUrl) : undefined;
   return <main className="online-character">
     <nav><a href="/discover">{language === 'en' ? 'Explore' : 'さがす'}</a></nav>
     <article>
       <h1>{card.display_name}</h1>
-      {portrait(card) === '/icons/mocha-1.png'
-        ? <Image src={mochaPortrait} alt={card.display_name} sizes="(max-width: 424px) 90vw, 384px" preload />
-        : <img src={portrait(card)} alt={card.display_name} width="384" height="384" />}
+      <picture>
+        {srcSet && <source type="image/webp" srcSet={srcSet} sizes="(max-width: 424px) calc(100vw - 40px), 384px" />}
+        <img src={imageUrl} alt={card.display_name} width="384" height="384" loading="eager" fetchPriority="high" />
+      </picture>
       <p>{card.description}</p>
       <CharacterComposer key={card.id} character={card.id} opening={card.opening} initialLanguage={language}
         runtimeScripts={card.opening ? runtimeScriptPaths() : []} />

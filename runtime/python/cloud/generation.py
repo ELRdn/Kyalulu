@@ -17,11 +17,11 @@ from python.storage import generations, memories, db as storage
 from python.storage.context import get_db_path
 from python.providers.deepseek import DeepSeekProvider
 from .contracts import ROUTES, TARIFF
-from .meter import CostMeter, MeteredProvider, call_bound, MAX_OUTPUT
+from .meter import CostMeter, MeteredProvider, call_bound, MAX_OUTPUT, MAX_PROMPT_BYTES
 from .safety import declared_sfw
 from .backups import storage_usage
 from .store import CloudError, fingerprint, run_attached_transaction
-from .router import (GO_TARIFFS, select_model, operator_provider, public_route,
+from .router import (DEEPSEEK, MIMO, GO_TARIFFS, select_model, operator_provider, public_route,
                      require_current_consent, OPENROUTER_TARIFFS, or_provider)
 from .router import OPENROUTER_ROUTE_TARIFFS
 from .model_choices import CHOICES
@@ -33,6 +33,16 @@ CHARACTER_CONSTRAINTS = (
     "Roleplay your own character's actions; let the user choose theirs. "
     "If a user fact is missing, ask naturally or leave it open."
 )
+
+
+def standard_credit_ceiling(config):
+    tariffs = {
+        "deepseek": (TARIFF,),
+        "openrouter": (OPENROUTER_TARIFFS[or_provider.DEEPSEEK],),
+        "opencode-go": (GO_TARIFFS[DEEPSEEK], GO_TARIFFS[MIMO]),
+    }[config.operator_backend]
+    return TARIFF.credits(max(3 * (MAX_PROMPT_BYTES * tariff.input_miss + MAX_OUTPUT * tariff.output)
+                              for tariff in tariffs))
 
 
 class CloudChat(ChatRequest):
@@ -52,6 +62,16 @@ class OneShotChat(BaseModel):
     character_id: str | None = Field(default=None, max_length=80)
     history_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     max_credits: int = Field(ge=0)
+    regenerate_message_id: int | None = Field(default=None, gt=0)
+    temperature: float | None = None
+    system_prompt: str | None = None
+    route_profile: Literal["auto", "structured"] = "auto"
+
+    def replay_body(self):
+        options = {"regenerate_message_id", "temperature", "system_prompt", "route_profile"}
+        # Keep fingerprints of openings created before these options were added.
+        return {"one_shot": {**self.model_dump(exclude=options),
+                             **self.model_dump(include=options, exclude_defaults=True)}}
 
 
 class StreamUpdates:
@@ -321,8 +341,9 @@ class CloudGenerations:
             raise CloudError("provider_training_consent_required", 403)
         opening = None
         if body.character_id is not None:
-            if body.history_revision is not None or not re.fullmatch(
-                    r"chat_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", body.session_id):
+            if (body.history_revision is not None or body.regenerate_message_id is not None or
+                    body.temperature is not None or body.system_prompt is not None or body.route_profile != "auto" or not re.fullmatch(
+                    r"chat_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", body.session_id)):
                 raise CloudError("invalid_conversation_opening")
             card = official_character(body.character_id, include_opening=True)
             if card is None:
@@ -335,9 +356,13 @@ class CloudGenerations:
                                       temperature=data.get("recommended_generation", {}).get("temperature", .8))
         elif body.history_revision is None:
             raise CloudError("history_revision_required", 409)
+        elif body.model_id != "cloud-standard":
+            raise CloudError("cloud_quote_required", 400)
         req = CloudChat(model_id=body.model_id, generation_id=body.generation_id, session_id=body.session_id,
                         messages=[ChatMessage(role="user", content=body.text)], context_mode="stored",
-                        history_revision=body.history_revision, max_credits=body.max_credits)
+                        history_revision=body.history_revision, max_credits=body.max_credits,
+                        regenerate_message_id=body.regenerate_message_id, temperature=body.temperature,
+                        system_prompt=body.system_prompt, route_profile=body.route_profile)
         return await self.start(owner, req, one_shot=body, opening=opening)
 
     async def start(self, owner, req, *, one_shot=None, opening=None):
@@ -363,7 +388,7 @@ class CloudGenerations:
                         "SELECT fingerprint,result_json,status FROM generations WHERE generation_id=? AND session_id=? AND valid=1",
                         (req.generation_id, req.session_id),
                     )
-                expected = {"one_shot": one_shot.model_dump()} if one_shot is not None else body
+                expected = one_shot.replay_body() if one_shot is not None else body
                 if not rows or rows[0][0] != generations.fingerprint(expected):
                     raise CloudError("generation_conflict", 409)
                 row = rows[0]
@@ -387,7 +412,7 @@ class CloudGenerations:
                 if one_shot.max_credits < prepared["credits"]:
                     raise CloudError("quote_not_accepted", 409)
                 bound = {"credits": prepared["credits"], "cost": prepared["cost"], "route": req.model_id}
-                stored_body = {"one_shot": one_shot.model_dump()}
+                stored_body = one_shot.replay_body()
             else:
                 bound = None
                 stored_body = prepared["body"]
@@ -410,7 +435,7 @@ class CloudGenerations:
                                            "context_mode": "stored"}
                         await generations.reserve(req.generation_id, req.session_id, stored_body,
                                                   expected_erasure_revision=erasure_revision,
-                                                  replay_body={"one_shot": one_shot.model_dump()} if one_shot is not None else None)
+                                                  replay_body=one_shot.replay_body() if one_shot is not None else None)
                     if CHOICES.get(req.model_id, {}).get("training"):
                         from .auth import provider_consent_version
                         prepared["provider_consent"] = {
@@ -439,6 +464,9 @@ class CloudGenerations:
             key = (owner, req.generation_id)
             updates = StreamUpdates()
             self.updates[key] = updates
+            if one_shot is not None and opening is None:
+                updates.emit("quote", {"max_credits": prepared["credits"], "credit_reservation": True,
+                    "route": public_route(self.store.config, prepared["model"], route_id=req.model_id)})
 
             async def job():
                 with storage_context(context):

@@ -4,6 +4,7 @@ import { activeRemote, connectionScope } from '../lib/remoteStore';
 import { useDeviceOwner, useExecutionTarget, useLanguage } from '../lib/appContext';
 import { cloudEpoch } from '../lib/cloudMode';
 import { runtimeDownload } from '../lib/runtimeDownload';
+import { officialPortraitSrcSet } from '../lib/officialPortraits';
 
 /** Runtime-owned images must go through the same encrypted transport as chat. */
 export function RuntimeImage({ src, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
@@ -27,7 +28,13 @@ export function RuntimeImage({ src, ...props }: ImgHTMLAttributes<HTMLImageEleme
   // Private Runtime metadata cannot cause unsolicited requests to third-party hosts.
   const safe = !remote || (typeof src === 'string' && /^\/(?:mascot\/[a-z0-9-]+\.webp|icons\/[a-z0-9-]+\.png|apple-touch-icon\.png)$/.test(src));
   const resolved = remote && privateImage ? (image?.source === src && image.scope === scope ? image.url : undefined) : safe ? src : undefined;
-  return resolved ? <img {...props} src={resolved} srcSet={remote ? undefined : props.srcSet} /> : <span className={props.className} role="img" aria-label={props.alt || '画像未取得'} />;
+  if (!resolved) return <span className={props.className} role="img" aria-label={props.alt || '画像未取得'} />;
+  const img = <img {...props} src={resolved} srcSet={remote ? undefined : props.srcSet} />;
+  const official = import.meta.env.KYALULU_RESPONSIVE_PORTRAITS && props.sizes && !props.srcSet && officialPortraitSrcSet(resolved);
+  return official ? <picture className="k-official-portrait">
+    <source type="image/webp" srcSet={official} sizes={props.sizes} />
+    {img}
+  </picture> : img;
 }
 
 export function RuntimeDownload({ href, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement>) {

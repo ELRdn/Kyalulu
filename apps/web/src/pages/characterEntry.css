@@ -22,7 +22,7 @@
   place-items: center;
   background: var(--bg-surface-soft);
 }
-.k-plot-hero img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.k-plot-hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .k-plot-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(14, 13, 18, 0.15) 0%, transparent 30%, rgba(14, 13, 18, 0.7) 62%, var(--bg-canvas) 100%); }
 .k-plot-hero.k-skeleton-card { position: relative; aspect-ratio: auto; border-radius: 0; }
 

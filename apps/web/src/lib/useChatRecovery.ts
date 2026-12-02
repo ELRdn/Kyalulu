@@ -1,8 +1,8 @@
 import { connectionScope } from './remoteStore';
 import { useEffect, useRef, useState } from "react";
-import { cancelGeneration, fetchGeneration, fetchRecoveryHistory, type ChatMessage } from "./api";
+import { cancelGeneration, fetchCloudHistory, fetchGeneration, fetchRecoveryHistory, type ChatMessage } from "./api";
 import { ChatRecovery, RecoveryCheck, reconcileGeneration, generationOutcome, type ChatDraft, type GenerationStatus } from "./chatRecovery";
-import { useLanguage } from './appContext';
+import { executionTarget, useLanguage } from './appContext';
 import { friendlyMessage } from './errors';
 import type { ConfirmOptions } from '../components/ui/Dialog';
 
@@ -19,7 +19,7 @@ const notices = {
 };
 type RecoveryNotice = { kind: keyof typeof notices.ja; detail?: string };
 
-export function useChatRecovery(sessionId: string, onHistory: (messages: (ChatMessage & { model_id?: string })[], status: GenerationStatus) => void,
+export function useChatRecovery(sessionId: string, onHistory: (messages: (ChatMessage & { model_id?: string })[], status: GenerationStatus, revision?: string) => void,
   confirm:(options:ConfirmOptions)=>Promise<boolean>) {
   const language = useLanguage();
   const identity=useRef(connectionScope()).current;
@@ -72,15 +72,21 @@ export function useChatRecovery(sessionId: string, onHistory: (messages: (ChatMe
     if (!alive.current) return;
     setChecking(true);
     try {
-      const resolved = await reconcileGeneration(store, fetchGeneration,
-        (sid,status) => fetchRecoveryHistory(sid,status,AbortSignal.timeout(15000)), () => alive.current&&identity===connectionScope(), persistDirtyDraft);
+      let revision: string | undefined;
+      const resolved = await reconcileGeneration(store, fetchGeneration, async (sid, status) => {
+        const signal = AbortSignal.timeout(15000);
+        if (executionTarget() !== 'cloud') return fetchRecoveryHistory(sid, status, signal);
+        const snapshot = await fetchCloudHistory(sid, signal);
+        revision = snapshot.revision;
+        return snapshot.history;
+      }, () => alive.current&&identity===connectionScope(), persistDirtyDraft);
       if (!resolved) return;
       const { outcome, history, status, value: next } = resolved;
       if (outcome === "pending") {
         setNotice({ kind: status.legacy_recovery_revision===undefined?'pending':'legacy' });
         return;
       }
-      historyCallback.current(history!, status);
+      historyCallback.current(history!, status, revision);
       apply(next);
       dirtyDraft.current = false;
       setStorageError(null);

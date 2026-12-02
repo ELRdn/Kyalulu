@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { cloudJson } from '../lib/cloud';
+import { cloudEpoch } from '../lib/cloudMode';
+import { apiFetch } from '../lib/transport';
+import { friendlyMessage } from '../lib/errors';
 import { refreshAccountProfile, useAccountProfile } from '../lib/accountProfile';
 import { useLanguage } from '../lib/appContext';
 import { useRuntimeAccess } from './RuntimeGate';
@@ -34,6 +37,7 @@ export default function CloudSettings() {
   const [key,setKey]=useState(''),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false);
   const [device,setDevice]=useState(''),[message,setMessage]=useState('');
   const [backups,setBackups]=useState<{id:string;created:number}[]>([]);
+  const [exportError,setExportError]=useState('');
   const [dialog,confirm]=useConfirm();
   async function refresh() {
     const [value,history]=await Promise.all([cloudJson('account'),cloudJson('backups')]);
@@ -45,6 +49,37 @@ export default function CloudSettings() {
     try {await action();await refresh();setMessage(success);}
     catch(e){setError(e instanceof Error?e.message:en?'Could not complete the action.':'操作を完了できませんでした。');}
     finally {setBusy(false);}
+  }
+  async function exportData() {
+    setBusy(true);setExportError('');
+    const epoch = cloudEpoch();
+    try {
+      const response = await apiFetch('/api/cloud/export?check=true', {signal: AbortSignal.timeout(30000)});
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        if (epoch !== cloudEpoch()) return;
+        const code = result?.error;
+        if (code === 'stop_generation_before_sync') {
+          setExportError(en ? 'Wait for the reply to finish, then export your data again.' : '応答の生成が終わってから、もう一度データをエクスポートしてください。');
+        } else if (code === 'export_busy') {
+          setExportError(en ? 'Your data is being updated. Try exporting again in a moment.' : 'データを更新中です。少し待ってから、もう一度エクスポートしてください。');
+        } else {
+          setExportError(friendlyMessage(code || `HTTP ${response.status}`, language));
+        }
+        return;
+      }
+      // An older server can respond with an archive. Keep binary downloads in
+      // the browser's download manager, including on clients without a picker.
+      void response.body?.cancel().catch(() => {});
+      if (epoch !== cloudEpoch()) return;
+      const link = document.createElement('a');
+      link.href = '/api/cloud/export';
+      link.download = 'kyalulu-cloud.zip';
+      link.click();
+    } catch (cause) {
+      if (epoch === cloudEpoch()) setExportError(cause instanceof Error ? friendlyMessage(cause.message, language)
+        : en ? 'Could not export your data.' : 'データをエクスポートできませんでした。');
+    } finally { setBusy(false); }
   }
   if(!cloud_mode) return null;
   const usage = account ? Math.min(100,account.storage_bytes/account.entitlements.storage_bytes*100) : 0;
@@ -109,7 +144,8 @@ export default function CloudSettings() {
         <details><summary>{en?'Account and data management':'アカウント情報・データ管理'}</summary><div className="k-cloud__detail-body">
           <p className="k-cloud__email">{en?'Signed in: ':'ログイン中：'}{account.identity?.email||(en?'Verified account':'確認済みアカウント')}</p>
           {account.identity&&<label>{en?'Account ID':'アカウントID'}<input readOnly value={account.identity.id} onFocus={e=>e.target.select()}/></label>}
-          <Button variant="secondary" disabled={busy} onClick={()=>{const a=document.createElement('a');a.href='/api/cloud/export';a.download='kyalulu-cloud.zip';a.click();}}><Icon name="download" size={16}/>{en?'Export data':'データをエクスポート'}</Button>
+          <Button variant="secondary" disabled={busy} onClick={()=>void exportData()}><Icon name="download" size={16}/>{en?'Export data':'データをエクスポート'}</Button>
+          {exportError && <p role="alert" className="k-cloud__error">{exportError}</p>}
           {backups.map(backup=><Button variant="secondary" key={backup.id} disabled={busy} onClick={()=>void (async()=>{if(await confirm({title:en?'Restore an earlier backup?':'過去の状態へ復元しますか？',description:en?'The current state will be backed up before restoring.':'現在の状態をバックアップしてから復元します。',confirmLabel:en?'Restore':'復元する'})) await act(()=>cloudJson(`backups/${backup.id}/restore`,{method:'POST'}));})()}>{en?'Restore ':''}{new Date(backup.created*1000).toLocaleString(language)}{en?'':'に復元'}</Button>)}
           <p className="k-cloud__muted"><a href="/source.tar.gz">{en?'Source for this version (AGPL)':'この版のソース（AGPL）'}</a></p>
           <Button variant="danger" disabled={busy} onClick={()=>void (async()=>{if(await confirm({title:en?'Delete the Cloud copy?':'クラウドコピーを削除しますか？',description:en?'Delete Cloud chats, characters and memories, and stop local sync. Local data stays on your devices. Retained backups remain until their retention period ends.':'クラウドの会話・キャラ・記憶を削除してローカル同期を停止します。ローカルのデータは残ります。保持中のバックアップは期間満了まで残ります。',confirmLabel:en?'Delete and stop sync':'削除して同期を停止'})) await act(()=>cloudJson('sync/snapshot',{method:'DELETE'}),en?'Cloud copy deleted.':'クラウドコピーを削除しました。');})()}>{en?'Delete Cloud copy':'クラウドコピーを削除'}</Button>

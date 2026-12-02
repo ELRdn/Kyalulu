@@ -201,3 +201,50 @@ it('renders provisional Cloud deltas, resets a rejected attempt and adopts the t
   }));
   expect(calls).toEqual(['First', 'reset', 'Second', 'Authoritative']);
 });
+
+it.each([false, true])('uses a single owner-bound Cloud POST for append or regeneration (%s)', async regenerate => {
+  setCloud(true);
+  setCloudOwner('owner');
+  vi.stubGlobal('location', { hostname: 'app.kyalulu.com', pathname: '/chats/chat' });
+  const revision = 'a'.repeat(64);
+  const frame = (event: string, data: object) => 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
+  const fetch = vi.fn().mockResolvedValue(new Response(
+    frame('meta', {owner:'owner', session_id:'chat', generation_id:'g', model_id:'cloud-standard'}) +
+    frame('quote', {max_credits:7, credit_reservation:true, route:{display_name:'Cloud', provider:'openrouter', model:'fixture'}}) +
+    frame('delta', {text:'Preview'}) +
+    frame('done', {full:'Saved', session_id:'chat', generation_id:'g'}),
+  ));
+  vi.stubGlobal('fetch', fetch);
+  const received: (number | string)[] = [];
+  await new Promise<void>((resolve, reject) => streamChat('cloud-standard', [
+    {role:'assistant',content:'Earlier reply'}, {role:'user',content:'Latest message'},
+  ], {session_id:'chat', generation_id:'g', context_mode:'stored', history_revision:revision,
+    oneShotCeiling:500, regenerate_message_id:regenerate ? 9 : undefined,
+  }, {
+    onQuote: quote => received.push(quote.max_credits), onToken: token => received.push(token),
+    onDone: reply => { received.push(reply); resolve(); }, onError: error => reject(Error(error)),
+  }));
+  expect(fetch).toHaveBeenCalledOnce();
+  const [url, options] = fetch.mock.calls[0];
+  expect(url).toBe('/api/chat/start/stream');
+  expect(options.headers.get('X-Kyalulu-Owner')).toBe('owner');
+  expect(JSON.parse(options.body)).toEqual({model_id:'cloud-standard', session_id:'chat', generation_id:'g',
+    text:'Latest message', history_revision:revision, max_credits:500, ...(regenerate ? {regenerate_message_id:9} : {})});
+  expect(received).toEqual([7, 'Preview', 'Saved']);
+});
+
+it('keeps a mismatched owner stream out of the provisional renderer', async () => {
+  setCloud(true);
+  setCloudOwner('owner');
+  vi.stubGlobal('location', { hostname: 'app.kyalulu.com', pathname: '/chats/chat' });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+    'event: meta\ndata: {"owner":"other","session_id":"chat","generation_id":"g","model_id":"cloud-standard"}\n\n' +
+    'event: delta\ndata: {"text":"Never render"}\n\n',
+  )));
+  const token = vi.fn(), done = vi.fn();
+  await new Promise<void>(resolve => streamChat('cloud-standard', [{role:'user',content:'Fixture'}], {
+    session_id:'chat', generation_id:'g', context_mode:'stored', history_revision:'a'.repeat(64), oneShotCeiling:500,
+  }, {onToken:token, onDone:done, onError:() => resolve()}));
+  expect(token).not.toHaveBeenCalled();
+  expect(done).not.toHaveBeenCalled();
+});
