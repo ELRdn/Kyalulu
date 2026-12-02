@@ -2929,3 +2929,88 @@ The largest remaining delay outside provider I/O is cold mobile chat startup. A 
 - Passed the broad Cloud and runtime pytest group, 332 tests. After the last server changes, 138 tests passed across Cloud, Cloud sync, unified entity transfers, the runtime bridge and `test_release_sources.py`.
 - Passed workflow E2E scripts `e2e_cloud_login`, `e2e_cloud_target_switch`, `e2e_commercial_ui`, `e2e_history_mutations`, `e2e_generation_commits`, `e2e_device_history_pages`, `e2e_offline_cache`, `e2e_sync_selection`, `e2e_runtime_sync_language` and `e2e_runtime_download`. The first generation-commit run failed its source-stability check because the export fallback changed during the run. The final rerun passed all 84 cases with a stable fingerprint.
 - The rebuilt Linux candidate and recovery images passed send and settlement, proxy rollback, companion recovery, installed-device offline recovery and the paced account-switch rehearsal. The release verification compared the archives against the worktree. All changes remain uncommitted.
+
+## 2026-12-02 · Backend performance loop · round 6
+
+### Cold mobile Next chat
+
+The control was `20785f7`. Both arms used production builds behind Caddy with Cloud capped at 0.5 CPU and 288 MiB. The synthetic account had 50 chats and 320 turns in the target chat. Chromium used 393×852 at DPR 2, 4× CPU slowdown, 75 ms network latency, 500 kB/s down and 125 kB/s up. Desktop used 1280×900 at DPR 1 without shaping. Cold visits used fresh browser contexts and warm visits reloaded in the same context. The browser comparison blocked service workers. The installed-worker path was exercised separately. Arm order reversed on alternate blocks. Other local services stayed up, and some blocks overlapped correctness checks. A DOM observer used two animation frames to sample a visible message and an enabled textarea. The history JSON timer includes browser scheduling as well as parsing.
+
+The target was 1900 ms p50 for both readable text and the editable composer. The candidate reached **1931 ms p50**, a 31 ms miss. All four cold mobile pairs improved, by 629–1248 ms for readable text. The contemporary control was slower than the approximately 2270 ms from Round 5. An earlier control on this round's harness measured 2327 ms p50 for readable text and 2392 ms for the editor across two visits. Use the paired comparison to estimate the gain under its measured conditions.
+
+| Next profile | Phase | n control/candidate | First readable message p50/p95 ms | Editable composer p50/p95 ms | First visible Markdown p50/p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mobile | Cold | 4/4 | 2664/3154 → 1931/1999 | 2664/3154 → 1931/1999 | 3303/3619 → 2487/2634 |
+| Mobile | Warm | 4/4 | 1098/1166 → 915/1310 | 1099/1167 → 916/1310 | 1480/1576 → 1284/1687 |
+| Desktop | Cold | 4/4 | 664/1270 → 431/444 | 664/1270 → 431/444 | 971/1594 → 743/760 |
+| Desktop | Warm | 4/4 | 425/501 → 453/498 | 425/501 → 453/498 | 728/810 → 761/809 |
+
+The p95 column is the maximum at this sample size. The candidate improved the cold desktop median too. Warm results varied by block, including a 28 ms higher desktop median.
+
+#### Critical path
+
+Cold mobile elapsed time from navigation, p50 across the four visits in each arm. DOM insertion and readable paint are measured separately.
+
+| Milestone | Control ms | Candidate ms |
+| --- | ---: | ---: |
+| Document response complete | 108 | 109 |
+| Initial stylesheet complete | 248 | 234 |
+| Placeholder first contentful paint | 300 | 276 |
+| Status request start | 858 | 831 |
+| Status response complete | 954 | 916 |
+| Last Runtime and chat-view startup chunk complete | 1350 | 1307 |
+| First account-authorized request | 1449 | 1420 |
+| Chat DOM present | 1555 | 1506 |
+| Capabilities effect sends its request | 2327 | 1672 |
+| History request start | 2340 | 1420 |
+| History response complete | 2433 | 1523 |
+| First message DOM present | 2589 | 1862 |
+| First readable text and editable composer | 2664 | 1931 |
+| First visible formatted Markdown | 3303 | 2487 |
+
+The document discovered about 152 kB of compressed JavaScript. Its two largest scripts were about 67 and 68 kB. Hydration started status and triggered the Runtime and chat-view loading wave, about 147–148 kB on the wire. Status returned while that wave was in progress. The profile request marks the gate's authorization on the control. The trace shows that the empty chat DOM mounted before history and other passive effects sent their requests. The candidate starts history and settings at authorization, overlapping that gap. It also avoids mounting the mobile-hidden sidebar and unopened context and research interfaces. The context sheet retains its state after its first open, including a draft summary correction. The E2E now verifies the saved preview on the chat list on mobile and in the visible rail on desktop.
+
+History returned the same 50 messages and whole-conversation revision. Its body was 21,899 decoded bytes and roughly 0.69 kB compressed on both arms. The repetitive fixture compresses especially well. The history round trip was around 0.1 s. JSON body parsing plus browser scheduling measured 35 ms p50 on the control and 94 ms on the candidate, where it can compete with initial chat work. The candidate still spent roughly 0.4 s from the end of history transfer to a readable paint. That interval includes promise scheduling, React work, layout and the frame probe. The trace did not separate those into exact CPU costs. No web fonts were fetched. The initial stylesheet was ready before the gate started. Markdown loaded after the plain-text fallback and therefore did not block readable text or the editor.
+
+| Startup trial | Cold mobile observation | Decision |
+| --- | --- | --- |
+| Authorized reads only | Readable p50 2327 → 2238 ms. Editor p50 2392 → 2239 ms. Two paired visits. | Kept and combined with cheaper initial rendering. |
+| Runtime and chat code eager in the route entry | Parser-discovered JavaScript rose from 152 to about 300 kB. Status started about 0.4 s later. Readable p50 was 2422 → 2425 ms in two paired visits against authorized reads alone. | Reverted. |
+| Initial ten-message render, then prepend | The two trial visits were 2393 and 2333 ms. The corresponding controls were 4056 and 3040 ms, with most of the gap already present before the message list was rendered. | Reverted. The screen did not isolate a rendering gain. |
+| Authorized reads plus skipping initially hidden interfaces | Readable text and editor improved in all four final cold pairs with the 50-message window. | Kept. |
+
+`RuntimeGate` still interprets the session status and sets the verified account. It then lets the initial Next chat start two reads through the existing owner-header and epoch checks. A route-scoped, single-use handoff supplies the requests to the usual chat loaders for that session and epoch. Leaving the route aborts outstanding startup reads. A signed-out account does not start the reads. A browser probe held status, tested both guest and authorized paths, and delivered a previous account's held response after switching accounts. The guest made neither private chat request. The authorized visit made one of each. The stale response did not render previous-account messages. Recovery, edit and regeneration continue to use their ordinary revision-fenced requests.
+
+The largest remaining cold cost is the roughly 1.4 s before the authorized history can start. That includes framework download and hydration, the Runtime and view wave, and execution of the identity gate. The next largest slice is the roughly 0.4 s between history transfer and the readable frame. Wiring fewer bytes into a separately measured gate entry or shortening its hydration dependency could move the first bound. A smaller server history window would primarily save bytes and some rendering; this fixture gives little evidence of a material server-query gain from another page split.
+
+### Last reply token to authoritative completion
+
+The existing OpenRouter adapter used a deterministic HTTP transport mock. The mock waited 600 ms before yielding the first of eight visible pieces spaced 25 ms apart. After the last visible piece the mock waited 110 ms for the closing structured state and finish reason, 380 ms more for usage, and 40 ms more for the stream terminator. Two alternating blocks each used six distinct accounts per arm for an opening and, separately, the same number for an append to a 320-turn chat. Requests went through Caddy without competing sends. Server markers came from the adapter, SSE publisher and save/settlement boundaries; client timings used received SSE frames. No live provider calls were made.
+
+| Measured span | Opening p50/p95 ms, control → candidate | Long-chat append p50/p95 ms, control → candidate |
+| --- | ---: | ---: |
+| Last visible delta → hidden state and finish | 110.2/110.8 → 110.2/110.8 | 109.9/111.2 → 110.2/110.9 |
+| Hidden state and finish → usage | 380.4/381.2 → 380.1/381.1 | 380.2/381.0 → 380.4/381.3 |
+| Usage → `[DONE]` | 40.6/41.1 → 40.1/41.0 | 40.2/40.9 → 40.5/41.0 |
+| `[DONE]` → Cloud `save` progress | 0.6/1.0 → 0.5/0.9 | 0.7/1.0 → 0.7/1.1 |
+| Last visible delta → Cloud `save` progress | 531.9/533.3 → 530.9/533.4 | 531.1/533.2 → 531.7/532.8 |
+| Summary refresh inside the attached transaction | 0.2/0.3 → 0.2/0.3 | 11.7/16.4 → 2.5/7.2 |
+| Attached transaction, including summary refresh | 59.9/139.1 → 48.7/80.5 | 54.7/120.9 → 46.1/52.8 |
+| Credit settlement | 19.6/114.9 → 11.8/18.6 | 11.8/28.5 → 11.5/12.4 |
+| Cloud `save` progress → SSE `done` | 87.4/230.7 → 63.1/100.8 | 68.3/145.4 → 59.8/66.5 |
+| Last visible delta → SSE `done` | 619.4/761.5 → 593.7/631.7 | 599.5/678.0 → 591.0/599.1 |
+| POST → first delta received | 766/1348 → 708/741 | 688/741 → 683/703 |
+| POST → `done` received | 1560/2187 → 1502/1550 | 1491/1600 → 1468/1493 |
+
+There was no post-stream cost or generation lookup on this provider path. It validates the structured suffix and requires the usage report and accepted stream terminator before finalizing. Every observed backup start was at least 0.5 ms after the origin sent `done`. The delayed mock reproduces the shape of the operator's observation and makes each boundary measurable. Its fixed delays cannot establish which packet accounts for the operator's live-provider delay.
+
+The reply text is already visible as deltas while validation, commit and settlement proceed. The retained server change loads existing summary records in one query and reuses chapter text for unchanged sources. It preserves edited chapters and arcs, regenerates affected extractive summaries in the same finish transaction, and keeps the quote, commit, settlement, cancellation and terminal-event ordering. Long-chat summary refresh improved in both blocks, 10.7 → 2.6 ms and 13.1 → 2.5 ms. The large opening-arm timing swings appeared before or outside summary refresh and should not be credited to this change. The final packaged backend uses the same summary implementation as the measured trial.
+
+The mock tests left the hold in place and found no saved turn while usage and then the terminator were withheld, though the complete visible reply had already streamed. After release, the ledger and tenant database contained one charged operation and one saved turn per send. Idempotent retries returned the same authoritative message IDs and made no extra provider call.
+
+### Verification
+
+- Passed `pnpm typecheck`, all 1973 web Vitest tests across 107 files, and 333 Cloud/runtime pytest cases including `test_cloud_one_shot.py`, `test_conversation_parity.py` and `test_release_sources.py`. The new assertions are in existing allowlisted files.
+- Passed `e2e_cloud_login`, `e2e_cloud_target_switch`, `e2e_history_mutations`, `e2e_generation_commits` with 84 cases, `e2e_device_history_pages`, `e2e_offline_cache`, `e2e_unified_entry` and `e2e_memory_language`. The original mobile target-switch selector expected the CSS-hidden conversation rail in the DOM. The updated test checked the mobile user's chat list and retained the desktop rail assertion.
+- Candidate and recovery archives were rebuilt and verified against their build inputs. The Linux cohort, proxy rollback and companion recovery rehearsal passed after extending the local TLS probe deadline from 8 to 25 s following a timeout. The installed-device offline recovery and paced send, settlement and account-switch rehearsals passed.
+- Removed all Stage 2 containers, networks, volumes and image tags. The unrelated stack stayed running. To free space for the builds, regenerated extracts of older sealed bundles were moved to temporary storage. The sealed archives and timing evidence remain in the worktree. The final source comparison after restoring the rejected eager trial found one line-ending-only difference in an otherwise unchanged source file.

@@ -90,37 +90,45 @@ def _extract(messages):
 async def refresh(db, session_id):
     """Create only closed milestones; preserve user-edited summaries of unchanged sources."""
     history = await _history(db, session_id)
+    chapter_count = len(history) // CHAPTER_MESSAGES
+    if not chapter_count:
+        return
+    existing = {(row[0], row[1]): row[2:] for row in await db.execute_fetchall(
+        "SELECT kind,ordinal,id,source_message_ids,text,method FROM conversation_summaries WHERE session_id=?",
+        (session_id,),
+    )}
     chapters = []
-    for ordinal in range(len(history) // CHAPTER_MESSAGES):
+    for ordinal in range(chapter_count):
         source = history[ordinal * CHAPTER_MESSAGES:(ordinal + 1) * CHAPTER_MESSAGES]
         ids = [m["id"] for m in source]
-        await _put_extract(db, session_id, "chapter", ordinal, ids, _extract(source))
-        chapters.append(ids)
-    for ordinal in range(len(chapters) // ARC_CHAPTERS):
-        ids = sum(chapters[ordinal * ARC_CHAPTERS:(ordinal + 1) * ARC_CHAPTERS], [])
-        chapter_rows = await (await db.execute(
-            "SELECT id,text FROM conversation_summaries WHERE session_id=? AND kind='chapter' "
-            "AND ordinal>=? AND ordinal<? ORDER BY ordinal",
-            (session_id, ordinal * ARC_CHAPTERS, (ordinal + 1) * ARC_CHAPTERS))).fetchall()
-        # Arc text comes from editable chapters; source IDs still refer to original messages.
-        text = _extract([{"id": row[0], "role": "chapter", "content": row[1]} for row in chapter_rows])
-        await _put_extract(db, session_id, "arc", ordinal, ids, text)
+        old = existing.get(("chapter", ordinal))
+        encoded = json.dumps(ids)
+        if old and old[1] == encoded:
+            chapter_id, text = old[0], old[2]
+        else:
+            text = _extract(source)
+            chapter_id = await _put_extract(db, session_id, "chapter", ordinal, encoded, text, old)
+        chapters.append((ids, {"id": chapter_id, "role": "chapter", "content": text}))
+    for ordinal in range(chapter_count // ARC_CHAPTERS):
+        source = chapters[ordinal * ARC_CHAPTERS:(ordinal + 1) * ARC_CHAPTERS]
+        # Use the current chapter text, including edits, with the original message IDs.
+        ids = [message_id for chapter_ids, _ in source for message_id in chapter_ids]
+        await _put_extract(db, session_id, "arc", ordinal, json.dumps(ids),
+                           _extract([chapter for _, chapter in source]), existing.get(("arc", ordinal)))
 
 
-async def _put_extract(db, sid, kind, ordinal, ids, text):
-    old = await (await db.execute(
-        "SELECT id,source_message_ids,text,method FROM conversation_summaries WHERE session_id=? AND kind=? AND ordinal=?",
-        (sid, kind, ordinal))).fetchone()
-    encoded = json.dumps(ids)
+async def _put_extract(db, sid, kind, ordinal, encoded, text, old):
     if old and old[1] == encoded:
         if kind == "arc" and old[3] == "extractive" and old[2] != text:
             await db.execute("UPDATE conversation_summaries SET text=?,revision=revision+1 WHERE id=?", (text, old[0]))
-        return
+        return old[0]
+    summary_id = old[0] if old else "sum_" + uuid.uuid4().hex
     await db.execute(
         "INSERT INTO conversation_summaries VALUES(?,?,?, ?,1,?,'extractive',?) "
         "ON CONFLICT(session_id,kind,ordinal) DO UPDATE SET text=excluded.text,source_message_ids=excluded.source_message_ids,"
         "revision=revision+1,method='extractive'",
-        ("sum_" + uuid.uuid4().hex, sid, kind, text, encoded, ordinal))
+        (summary_id, sid, kind, text, encoded, ordinal))
+    return summary_id
 
 
 async def resolve_messages(session_id: str, messages: list[dict], regenerate_message_id: int | None = None,

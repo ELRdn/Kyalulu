@@ -81,6 +81,7 @@ import { branchSession, deleteSessionData, eraseConversationConfirm } from '../l
 import CloudQuoteConfirmation, { useQuoteConfirmation } from '../components/CloudQuoteConfirmation';
 import type { CloudQuoteDisplay } from '../lib/quoteConsent';
 import { cloudEpoch, cloudOwner } from '../lib/cloudMode';
+import type { TakeChatStartup } from '../lib/api';
 import { setGenerationBusy, executionTarget, useLanguage } from '../lib/appContext';
 import { AdBanner } from '../components/CreditOptions';
 import ConversationContext from '../components/ConversationContext';
@@ -149,13 +150,13 @@ function DebugJson({ value }: { value: unknown }) {
   );
 }
 
-export default function ActiveChat() {
+export default function ActiveChat({ takeChatStartup }: { takeChatStartup?: TakeChatStartup } = {}) {
   const { sessionId = "default" } = useParams<{ sessionId: string }>();
   // A route switch must discard every old UI callback, not just stream callbacks.
-  return <ActiveChatSession key={`${connectionScope()}:${sessionId}`} />;
+  return <ActiveChatSession key={`${connectionScope()}:${sessionId}`} takeChatStartup={takeChatStartup} />;
 }
 
-function ActiveChatSession() {
+function ActiveChatSession({ takeChatStartup }: { takeChatStartup?: TakeChatStartup }) {
   const language = useLanguage(), en = language === 'en';
   const { capabilities, error: capabilitiesError, reload: reloadCapabilities } = useCapabilities();
   const { quote, consent } = useQuoteConfirmation();
@@ -173,6 +174,8 @@ function ActiveChatSession() {
   const [researcher, setResearcher] = useResearcherMode();
   const administrative = useAdministrative();
   const ctxPanel = useContextPanelPref();
+  const [contextOpened, setContextOpened] = useState(ctxPanel.open);
+  useEffect(() => { if (ctxPanel.open) setContextOpened(true); }, [ctxPanel.open]);
   const pinned = usePinnedSessions();
 
   const [baselineModel, setBaselineModel] = useState<string | null>(null);
@@ -319,6 +322,7 @@ function ActiveChatSession() {
   const hasCharacter = !!(characterId || portableCharacter);
   const [railQuery, setRailQuery] = useState("");
   const wide = useMediaQuery("(min-width: 1280px)");
+  const showChatRail = useMediaQuery("(min-width: 1024px)");
   const phone = useMediaQuery("(max-width: 767px)");
   // P3b: on PC an opened panel takes the right column instead of covering the chat.
   const panelDocked = wide && (ctxPanel.mode === "always" || ctxPanel.open);
@@ -345,14 +349,15 @@ function ActiveChatSession() {
     }
   };
 
-  const loadHistory = async (sid: string,cursor?:HistoryPage['previous']) => {
+  const loadHistory = async (sid: string, cursor?: HistoryPage['previous'],
+    initial?: ReturnType<typeof fetchCloudHistory>) => {
     const gen = sessionGenRef.current;
     const epoch = requestEpochRef.current;
     const request=++historyRequestRef.current,scope=connectionScope();
     historyBusyRef.current=true;setHistoryLoading(true);
     try {
       const page=executionTarget()==='device'?await fetchHistoryPage(sid,cursor):null;
-      const snapshot = executionTarget() === 'cloud' ? await fetchCloudHistory(sid) : null;
+      const snapshot = executionTarget() === 'cloud' ? await (initial ?? fetchCloudHistory(sid)) : null;
       const h = page?.history ?? snapshot?.history ?? await fetchHistory(sid);
       if (gen !== sessionGenRef.current || epoch !== requestEpochRef.current || request!==historyRequestRef.current || scope!==connectionScope() || sid !== activeSessionRef.current) return;
       if(editingRef.current!==null)return;
@@ -426,7 +431,7 @@ function ActiveChatSession() {
     }
   };
 
-  const loadSettings = async (sid: string) => {
+  const loadSettings = async (sid: string, initial?: ReturnType<typeof fetchSettings>) => {
     const gen = sessionGenRef.current;
     settingsLoadedRef.current = false;
     savedSettingsRef.current = null;
@@ -446,7 +451,7 @@ function ActiveChatSession() {
     setPortableCharacter(null);
     setSettingsStatus(null);
     try {
-      const s = await fetchSettings(sid);
+      const s = await (initial ?? fetchSettings(sid));
       if (gen !== sessionGenRef.current) return;
       setSystemPrompt(s.system_prompt);
       setTemperature(s.temperature);
@@ -623,8 +628,9 @@ function ActiveChatSession() {
       stopRef.current = null;
     }
     setStreaming(false);
-    loadHistory(sessionId);
-    loadSettings(sessionId);
+    const startup = takeChatStartup?.(sessionId);
+    loadHistory(sessionId, undefined, startup?.history);
+    loadSettings(sessionId, startup?.settings);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
@@ -1208,7 +1214,7 @@ function ActiveChatSession() {
         </form>
       </Dialog>
       {/* 左: セッションレール */}
-      <aside className="k-chat-rail" aria-label={en ? 'Conversations' : '会話リスト'}>
+      {showChatRail && <aside className="k-chat-rail" aria-label={en ? 'Conversations' : '会話リスト'}>
         <div className="k-chat-rail__head">
           <div className="k-chat-rail__title">
             <h2>{en ? 'Talk' : 'トーク'}</h2>
@@ -1224,7 +1230,7 @@ function ActiveChatSession() {
           {railGroup(en ? 'Pinned' : 'ピン留め', railPinned)}
           {railGroup(railPinned.length ? (en ? 'Recent chats' : '最近のチャット') : '', railRecent)}
         </div>
-      </aside>
+      </aside>}
 
       {/* 中央: 会話 */}
       <div className={`k-chat-main ${visualNovel ? 'is-vn' : ''}`}>
@@ -1484,7 +1490,7 @@ function ActiveChatSession() {
         <div className="k-chat-context-wrap">{contextPanel}</div>
       ) : (
         <Sheet open={ctxPanel.open} onClose={() => ctxPanel.setOpen(false)} side="right" width={phone ? '100vw' : 'min(400px, 100vw)'} topOffset={phone ? 0 : 64} label={en ? 'Conversation information' : '会話の情報'}>
-          {contextPanel}
+          {(ctxPanel.open || contextOpened) && contextPanel}
         </Sheet>
       )}
 
@@ -1492,7 +1498,7 @@ function ActiveChatSession() {
         ? <Sheet open={portableOpen === true} onClose={() => setPortableOpen(false)} side="right" width="100vw" label={en ? 'Character & preset' : 'キャラ・プリセット'}>{presetPanel}</Sheet>
         : <Dialog open={portableOpen === true} onClose={() => setPortableOpen(false)} labelledBy="k-preset-title" width={480} wide>{presetPanel}</Dialog>}
       {/* Studio: モデル選択/プリセット/Inspector（researcherのみ、Consumer UIから視覚的に分離） */}
-      <Sheet open={researcher && studioOpen} onClose={() => setStudioOpen(false)} side="right" width="min(420px, 92vw)" topOffset={60}>
+      {researcher && <Sheet open={studioOpen} onClose={() => setStudioOpen(false)} side="right" width="min(420px, 92vw)" topOffset={60}>
         <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text-primary)" }}>⚙ 詳細設定（Studio）</div>
@@ -1600,10 +1606,10 @@ function ActiveChatSession() {
             </div>
           )}
         </fieldset>
-      </Sheet>
+      </Sheet>}
 
       {/* Debug: Researcherのみ Ctrl+Shift+D で開くデバッグドロワー */}
-      <Sheet open={researcher && debugOpen} onClose={() => setDebugOpen(false)} side="right" width="min(480px, 94vw)" topOffset={60} label={en ? 'Debug panel' : 'デバッグパネル'}>
+      {researcher && <Sheet open={debugOpen} onClose={() => setDebugOpen(false)} side="right" width="min(480px, 94vw)" topOffset={60} label={en ? 'Debug panel' : 'デバッグパネル'}>
         <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text-primary)" }}>🐞 {en ? 'Debug' : 'デバッグ'} <span style={{ fontSize: 10, color: "var(--text-muted)", fontWeight: 400, marginLeft: 6 }}>Ctrl+Shift+D</span></div>
@@ -1652,7 +1658,7 @@ function ActiveChatSession() {
             </>
           )}
         </div>
-      </Sheet>
+      </Sheet>}
     </div>
   );
 }

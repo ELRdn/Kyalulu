@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState, type ComponentType, type ReactNode } fro
 import AdminPage from '../../../web/src/components/AdminPage';
 import { useDeviceOwner, useExecutionTarget } from '../../../web/src/lib/appContext';
 import type { CharacterOpening } from '../../../web/src/lib/characterHandoff';
+import type { TakeChatStartup } from '../../../web/src/lib/api';
 import { chatModule, routeModule } from './chatRouteModules';
 
 const home = routeModule(() => import('../../../web/src/pages/Home'));
@@ -54,10 +55,11 @@ export function useScreenModule(path: ScreenPath, enabled: boolean) {
   return module.current();
 }
 
-export function ScreenView({ path, View: loaded, opening, pending }: {
+export function ScreenView({ path, View: loaded, opening, pending, takeChatStartup }: {
   path: ScreenPath;
-  View?: ComponentType<{ opening?: CharacterOpening }>;
+  View?: ComponentType<{ opening?: CharacterOpening; takeChatStartup?: TakeChatStartup }>;
   opening?: CharacterOpening;
+  takeChatStartup?: TakeChatStartup;
   pending?: ReactNode;
 }) {
   const view = useScreenModule(path, !loaded);
@@ -68,7 +70,7 @@ export function ScreenView({ path, View: loaded, opening, pending }: {
     (path.startsWith('/research') && target !== 'device');
   const fallback = pending ?? <div className="k-page" aria-busy="true" />;
   const content = <Suspense fallback={fallback}>
-    {View ? <View key={owner} opening={opening} /> : fallback}
+    {View ? <View key={owner} opening={opening} takeChatStartup={takeChatStartup} /> : fallback}
   </Suspense>;
   return administrative ? <AdminPage>{content}</AdminPage> : content;
 }

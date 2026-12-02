@@ -298,8 +298,13 @@ export type SessionSettings = {
   library_binding?: LibraryBinding | null;
 };
 
-export async function fetchSettings(sessionId: string): Promise<SessionSettings> {
-  const r = await fetch(`/api/chat/settings?session_id=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+export type TakeChatStartup = (sessionId: string) => {
+  history: ReturnType<typeof fetchCloudHistory>;
+  settings: ReturnType<typeof fetchSettings>;
+} | undefined;
+
+export async function fetchSettings(sessionId: string, signal?: AbortSignal): Promise<SessionSettings> {
+  const r = await fetch(`/api/chat/settings?session_id=${encodeURIComponent(sessionId)}`, { cache: "no-store", signal });
   const j = await checkedJson(r);
   return {
     session_id: j.session_id ?? sessionId,

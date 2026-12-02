@@ -100,6 +100,18 @@ async def test_chapter_arc_edits_sources_and_budget(isolated):
     assert any(s["method"] == "user_edited" and s["text"] == "corrected_chapter_marker" for s in fork["summaries"])
     assert max(fork["summaries"][0]["source_message_ids"]) > 220
 
+    arc = next(s for s in updated["summaries"] if s["kind"] == "arc")
+    revised = await conversation.edit_summary("long", arc["id"], "edited arc", arc["revision"])
+    chapter = next(s for s in revised["summaries"] if s["id"] == chapters[0]["id"])
+    latest = await conversation.edit_summary("long", chapter["id"], "another edit", chapter["revision"])
+    assert next(s for s in latest["summaries"] if s["id"] == arc["id"])["text"] == "edited arc"
+    async with generations.transaction() as con:
+        await conversation.invalidate(con, "long", 200)
+        await conversation.refresh(con, "long")
+    rebuilt = (await conversation.context("long"))["summaries"]
+    assert next(s for s in rebuilt if s["kind"] == "arc")["method"] == "extractive"
+    assert next(s for s in rebuilt if s["id"] == chapter["id"])["text"] == "another edit"
+
 
 async def test_new_world_scopes_pinned_legacy_and_explicit_sharing(isolated):
     await db.init_db()

@@ -40,9 +40,10 @@ async function readResponse(response: Response) {
   return body;
 }
 
-export default function RuntimeGate({ children, pending, takeInitialStatus }: {
+export default function RuntimeGate({ children, pending, takeInitialStatus, onInitialCloudAccess }: {
   children: ReactNode; pending?: ReactNode;
   takeInitialStatus?: () => Promise<Response | undefined> | undefined;
+  onInitialCloudAccess?: () => void;
 }) {
   const language=useLanguage(),en=language==='en';
   const route = useLocation();
@@ -57,7 +58,9 @@ export default function RuntimeGate({ children, pending, takeInitialStatus }: {
   const [name, setName] = useState('Android');
   const mounted = useRef(false);
   const epoch = useRef(0);
-  const check = useCallback(async (initial?: Promise<Response | undefined>) => {
+  const initialCloudAccess = useRef(onInitialCloudAccess);
+  initialCloudAccess.current = onInitialCloudAccess;
+  const check = useCallback(async (initial?: Promise<Response | undefined>, startInitialReads = false) => {
     const attempt = ++epoch.current;
     setBusy(true);
     try {
@@ -83,6 +86,7 @@ export default function RuntimeGate({ children, pending, takeInitialStatus }: {
           if (response.headers.get('X-Kyalulu-Next-Browse') === '1') delivery.current.add('browse');
           if (response.headers.get('X-Kyalulu-Next-Entry') === '1') delivery.current.add('entry');
         }
+        if (startInitialReads && result.cloud_mode === true && result.authenticated) initialCloudAccess.current?.();
         setAccess({ ...result, onlineRoutes: result.cloud_mode ? delivery.current : undefined });
         setError('');
       }
@@ -92,7 +96,7 @@ export default function RuntimeGate({ children, pending, takeInitialStatus }: {
   }, []);
   useEffect(() => {
     mounted.current = true;
-    void check(takeInitialStatus?.());
+    void check(takeInitialStatus?.(), true);
     const required = () => {
       if (isCloud()) clearDeviceOwner();
       ++epoch.current; setCloudOwner(''); setBusy(false);

@@ -264,9 +264,15 @@ async def run_case(browser, vite, directory, language, width, theme):
             release_delivery.set()
             await asyncio.wait_for(routes_idle.wait(), 15)
             assert not active_routes, dict(active_routes)
-            await expect(page.locator('.k-session-row__preview').get_by_text('hello', exact=True)).to_have_count(1)
-            await expect(page.get_by_text('hello', exact=True)).to_have_count(2)
             await expect(reply).to_have_count(1)
+            previews = page.locator('.k-session-row__preview').get_by_text('hello', exact=True)
+            if width < 1024:
+                await expect(previews).to_have_count(0)
+                await page.get_by_role('link', name='Back to chats' if en else 'チャット一覧へ戻る').click()
+                await expect(previews).to_be_visible()
+            else:
+                await expect(previews).to_have_count(1)
+                await expect(page.get_by_text('hello', exact=True)).to_have_count(2)
             assert not blocked and not errors, {'blocked': blocked, 'errors': errors}
             print(json.dumps({'language': language, 'stage': 'complete'}), flush=True)
             return {'language': language, 'width': width, 'theme': theme, 'provider_calls': len(provider_calls),

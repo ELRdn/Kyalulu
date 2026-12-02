@@ -229,6 +229,66 @@ async def test_preview_failure_preserves_atomic_opening_and_accounts_once(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_preview_remains_provisional_until_usage_and_stream_terminator(tmp_path):
+    awaiting_usage, release_usage = asyncio.Event(), asyncio.Event()
+    awaiting_done, release_done = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            content = {"model": DEEPSEEK, "provider": "InferenceNet", "choices": [
+                {"delta": {"content": VALID_OUTPUT}, "finish_reason": "stop"}]}
+            yield f"data: {json.dumps(content)}\n\n".encode()
+            awaiting_usage.set()
+            await release_usage.wait()
+            usage = {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": .00001}}
+            yield f"data: {json.dumps(usage)}\n\n".encode()
+            awaiting_done.set()
+            await release_done.wait()
+            yield b"data: [DONE]\n\n"
+
+    def respond(_):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, stream=Stream())
+
+    app = create_app(config(tmp_path), transport=httpx.MockTransport(respond))
+    owner = enroll(app)
+    body = intent()
+    sid, gen = body["session_id"], body["generation_id"]
+    url = "/api/chat/start/stream"
+    async with client(app, owner) as api:
+        pending = asyncio.create_task(api.post(url, json=body))
+        try:
+            for boundary, release in ((awaiting_usage, release_usage), (awaiting_done, release_done)):
+                await asyncio.wait_for(boundary.wait(), 10)
+                assert not pending.done()
+                updates = app.state.jobs.updates[owner, gen].events
+                assert ("delta", {"text": "hello"}) in updates
+                assert not any(kind == "progress" and data["stage"] == "save" for kind, data in updates)
+                assert (await api.get("/api/chat/history", params={"session_id": sid})).json() == {"history": []}
+                with app.state.store.read() as db:
+                    assert db.execute("SELECT count(*) FROM fund_holds WHERE owner=?", (owner,)).fetchone()[0] == 1
+                release.set()
+            output = events(await asyncio.wait_for(pending, 10))
+        finally:
+            release_usage.set()
+            release_done.set()
+            if not pending.done():
+                await pending
+        assert output[-1][0] == "done" and output[-1][1]["charged_credits"] == 1
+        replay = events(await api.post(url, json=body))
+        assert replay[-1][0] == "done"
+        for field in ("session_id", "generation_id", "user_id", "assistant_id", "reply", "state", "charged_credits"):
+            assert replay[-1][1][field] == output[-1][1][field]
+        history = (await api.get("/api/chat/history", params={"session_id": sid})).json()["history"]
+        assert [row["role"] for row in history] == ["assistant", "user", "assistant"]
+        [op] = operations(app, owner)
+        assert op["charged_credits"] == 1 and op["state"] == "completed" and calls == 1
+    await drain_backups(app, owner)
+
+
+@pytest.mark.asyncio
 async def test_storage_quota_fails_before_hold_or_provider(tmp_path, monkeypatch):
     def respond(_):
         pytest.fail("Storage-full send reached the provider")

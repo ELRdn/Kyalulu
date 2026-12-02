@@ -1,14 +1,15 @@
 'use client';
 
 import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { useRouter, useParams, usePathname, useSearchParams } from 'next/navigation';
 import { Router, Routes, Route, createPath, type Navigator, type To } from 'react-router-dom';
 import AppShell from '../../../web/src/layout/AppShell';
 import RuntimeGate from '../../../web/src/components/RuntimeGate';
 import UnifiedEntry from '../../../web/src/components/UnifiedEntry';
 import MobileAppStatus from '../../../web/src/components/MobileAppStatus';
 import { executionTarget, useExecutionTarget } from '../../../web/src/lib/appContext';
-import { cloudOwner } from '../../../web/src/lib/cloudMode';
+import { cloudEpoch, cloudOwner } from '../../../web/src/lib/cloudMode';
+import { fetchCloudHistory, fetchSettings, type TakeChatStartup } from '../../../web/src/lib/api';
 import { stageChatFirstSend } from '../../../web/src/lib/chatFirstSend';
 import type { CharacterOpening } from '../../../web/src/lib/characterHandoff';
 import { connectionScope } from '../../../web/src/lib/remoteStore';
@@ -46,6 +47,38 @@ export default function Runtime({ path, opening, pending, onReady, takeInitialSt
   const [revision, refresh] = useState(0);
   const [ready, setReady] = useState(false);
   const target = useExecutionTarget();
+  const params = useParams<{ sessionId?: string }>();
+  const chatId = target === 'cloud' && path === '/chats/:sessionId' && !new URLSearchParams(query).has('login_error') ? params.sessionId : undefined;
+  const chatStartup = useMemo(() => {
+    if (!chatId) return;
+    let pending: { epoch: number; history: ReturnType<typeof fetchCloudHistory>; settings: ReturnType<typeof fetchSettings> } | undefined;
+    let controller: AbortController | undefined;
+    const take: TakeChatStartup = (sessionId) => {
+      const reads = pending;
+      pending = undefined;
+      return sessionId === chatId && reads?.epoch === cloudEpoch() ? reads : undefined;
+    };
+    return {
+      start() {
+        controller?.abort();
+        controller = new AbortController();
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+        const epoch = cloudEpoch();
+        const history = fetchCloudHistory(chatId, signal);
+        const settings = fetchSettings(chatId, signal);
+        // The view owns errors after taking these requests. It may unmount before doing so.
+        void history.catch(() => {});
+        void settings.catch(() => {});
+        pending = { epoch, history, settings };
+      },
+      take,
+      cancel() {
+        controller?.abort();
+        pending = undefined;
+      },
+    };
+  }, [chatId]);
+  useEffect(() => () => chatStartup?.cancel(), [chatStartup]);
   const View = useScreenModule(path, target === 'cloud' || target === 'pc');
   useEffect(() => {
     if (target === 'device' || target === 'local') {
@@ -102,8 +135,8 @@ export default function Runtime({ path, opening, pending, onReady, takeInitialSt
   }, [router, path]);
 
   if (!ready || target === 'device' || target === 'local') return null;
-  const runtime = <RuntimeGate pending={pending} takeInitialStatus={target === 'cloud' ? takeInitialStatus : undefined}><Routes><Route element={<AppShell />}>
-    <Route path={path} element={View ? <ScreenView path={path} View={View} opening={opening} pending={pending} /> : pending} />
+  const runtime = <RuntimeGate pending={pending} takeInitialStatus={target === 'cloud' ? takeInitialStatus : undefined} onInitialCloudAccess={chatStartup?.start}><Routes><Route element={<AppShell />}>
+    <Route path={path} element={View ? <ScreenView path={path} View={View} opening={opening} pending={pending} takeChatStartup={chatStartup?.take} /> : pending} />
   </Route></Routes></RuntimeGate>;
   return <Router navigator={navigator} location={{
     pathname, search: query ? '?' + query : '', hash,
