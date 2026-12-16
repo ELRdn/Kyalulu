@@ -30,6 +30,8 @@ export default function CloudLogin({ returnTo = '/', characterName, firstLine, o
   const [retry,setRetry] = useState(0);
   const [countries,setCountries] = useState<string[]>([]);
   const [age,setAge] = useState(() => preferences().age || 0), [guardian,setGuardian] = useState(false);
+  // Sign-up and log-in are separate, labelled entries over the same providers; the backend flow is shared.
+  const [mode,setMode] = useState<'signup'|'login'>('signup');
   const teen = isUnifiedEntry() && age >= 13 && age < 18;
   const disclosure = useRef<string|null>(null);
   const mounted=useRef(false),analyticsChoice=useRef(analyticsEnabled);
@@ -98,19 +100,35 @@ export default function CloudLogin({ returnTo = '/', characterName, firstLine, o
   const chooseCountry=(code:string)=>{setCountry(code);setConsent(false);if(!analyticsTouched.current){const on=analyticsConsent()!=='denied'&&!ANALYTICS_OPT_IN.has(code);analyticsChoice.current=on;setAnalyticsEnabled(on);}};
   useEffect(()=>{if(!analyticsTouched.current&&ANALYTICS_OPT_IN.has(country)){analyticsChoice.current=false;setAnalyticsEnabled(false);}},[country]);
   const failed=!!cause&&!busy;
+  const copy=mode==='signup'?{
+    title:characterName?(en?`Create an account to save your conversation with ${characterName}`:`アカウントを作って、${characterName}との会話を保存しよう`):(en?'Create an account to save your conversations':'アカウントを作って会話を保存しよう'),
+    lead:en?'Sign up with Google or email. Your account is created right away.':'Googleかメールアドレスで、すぐにアカウントを作成できます。',
+    google:en?'Sign up with Google':'Googleで登録',email:en?'Sign up with email':'メールで登録',
+    send:en?'Send sign-up link':'登録リンクを送る',hint:en?'Open the link in the email to finish signing up.':'届いたメールのリンクを開くと登録が完了します。',
+    busy:en?'Preparing sign-up…':'登録を準備しています…',failed:en?"We couldn't sign you up. You can choose another way, too.":'登録できなかったみたい…別の方法も選べるよ',
+  }:{
+    title:characterName?(en?`Welcome back. Log in to continue with ${characterName}`:`おかえりなさい。${characterName}との会話を続けよう`):(en?'Welcome back':'おかえりなさい'),
+    lead:en?'Log in to pick up your saved conversations.':'ログインして、保存した会話の続きから始めよう。',
+    google:en?'Log in with Google':'Googleでログイン',email:en?'Log in with email':'メールでログイン',
+    send:en?'Send login link':'ログインリンクを送る',hint:en?'Open the link in the email to log in.':'届いたメールのリンクを開くとログインできます。',
+    busy:en?'Preparing login…':'ログインを準備しています…',failed:en?"We couldn't log you in. You can choose another way, too.":'ログインできなかったみたい…別の方法も選べるよ',
+  };
   const body=<div className="k-connect-screen__body">
-    {!failed&&<div className="k-cloud-login__head">
+    {!failed&&<div className="k-cloud-login__mode" role="radiogroup" aria-label={en?'Sign up or log in':'新規登録またはログイン'}>
+      {(['signup','login'] as const).map(value=><button type="button" key={value} role="radio" aria-checked={mode===value} className={mode===value?'is-active':''} disabled={busy} onClick={()=>setMode(value)}>{value==='signup'?(en?'Sign up':'新規登録'):(en?'Log in':'ログイン')}</button>)}
+    </div>}
+    {!failed&&<div className="k-cloud-login__head" lang={language}>
       <img src={`${import.meta.env.BASE_URL}mascot/v2/face-smile.webp`} alt="" width={56} height={56} />
       <div>
-        <h2 id="k-login-title">{characterName?(en?`Sign in to save your conversation with ${characterName}`:`${characterName}との会話を保存して続けよう`):(en?'Sign in to save your conversations':'ログインして会話を保存しよう')}</h2>
-        <p>{firstLine?(en?`You'll start with “${firstLine}”.`:`「${firstLine}」から始めます`):(en?'Your first sign-in creates an account.':'初めての方は、そのままアカウントを作成します。')}</p>
+        <h2 id="k-login-title">{copy.title}</h2>
+        <p>{firstLine?(en?`You'll start with “${firstLine}”.`:`「${firstLine}」から始めます`):copy.lead}</p>
       </div>
     </div>}
     {privateTest&&<p>{en?'This test is available only to invited accounts. Subscriptions and top-ups are unavailable.':'招待したアカウントのみ利用できるテスト版です。サブスクや追加購入はありません。'}</p>}
     {loading?<p role="status">{en?'Checking sign-in availability…':'ログインの状態を確認しています…'}</p>:!ready&&<p role="status">{en?'Sign-in is not available in this environment yet.':'この環境のログインは準備中です。'}</p>}
     {failed?<div className="k-cloud-login__failed" role="alert">
       <img src={`${import.meta.env.BASE_URL}mascot/v2/face-smile.webp`} alt="" width={120} height={120} />
-      <p className="k-cloud-login__failed-title">{en?"We couldn't sign you in. You can choose another way, too.":'ログインできなかったみたい…別の方法も選べるよ'}</p>
+      <p className="k-cloud-login__failed-title">{copy.failed}</p>
       <p>{friendlyMessage(detail,language)}</p>
       <Button onClick={()=>{if(lastMethod.current&&!disabled)void login(lastMethod.current.provider);else{setMessage(null);setRetry(value=>value+1);}}}>{en?'Try again':'もう一度'}</Button>
       <Button variant="secondary" onClick={()=>{lastMethod.current=null;setMessage(null);}}>{en?'Choose another way':'別の方法を選ぶ'}</Button>
@@ -127,11 +145,11 @@ export default function CloudLogin({ returnTo = '/', characterName, firstLine, o
         <span>{en?<>I agree to the <a href="/legal/en/terms.html" target="_blank" rel="noreferrer">terms</a> and <a href="/legal/en/privacy.html" target="_blank" rel="noreferrer">privacy policy</a>, and to sending data to {destination}.</>:<><a href="/legal/terms.html" target="_blank" rel="noreferrer">利用規約</a>と<a href="/legal/privacy.html" target="_blank" rel="noreferrer">プライバシーポリシー</a>、{destination}へのデータ送信に同意します</>}</span>
       </label>
       </div>
-      <Button type="button" className="k-cloud-login__provider" disabled={disabled} onClick={()=>void login('google')}><span className="k-cloud-login__mark" aria-hidden="true">G</span>{busy?(en?'Preparing sign-in…':'ログインを準備しています…'):(en?'Continue with Google':'Googleで続ける')}</Button>
-      <details className="k-cloud-login__email"><summary><Icon name="mail" size={18} />{en?'Continue with email':'メールで続ける'}<Icon name="chevron" size={16} className="k-cloud-login__caret" /></summary>
+      <Button type="button" className="k-cloud-login__provider" disabled={disabled} onClick={()=>void login('google')}><span className="k-cloud-login__mark" aria-hidden="true">G</span>{busy?copy.busy:copy.google}</Button>
+      <details className="k-cloud-login__email"><summary><Icon name="mail" size={18} />{copy.email}<Icon name="chevron" size={16} className="k-cloud-login__caret" /></summary>
         <label>{en?'Email address':'メールアドレス'}<input type="email" disabled={busy} value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required maxLength={254} /></label>
-        <Button type="submit" disabled={disabled}>{en?'Send sign-in link':'ログインリンクを送る'}</Button>
-        <small>{en?'Open the link in the email to sign in.':'届いたメールのリンクを開くとログインできます。'}</small>
+        <Button type="submit" disabled={disabled}>{copy.send}</Button>
+        <small>{copy.hint}</small>
       </details>
       {ANALYTICS_OPT_IN.has(country)&&<label><input type="checkbox" checked={analyticsEnabled} onChange={e=>{analyticsTouched.current=true;analyticsChoice.current=e.target.checked;setAnalyticsEnabled(e.target.checked);if(!e.target.checked) analyticsConsent('denied');}} />
         <span>{en?'Share usage analytics (optional). Conversation text, memories and email are never sent.':'利用状況の解析に協力する（任意）。会話本文・記憶・メールは送りません。'}</span>

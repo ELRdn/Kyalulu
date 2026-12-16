@@ -25,8 +25,10 @@ function find(tree:ReactNode,predicate:(node:ReactElement<any>)=>boolean):ReactE
   }
   throw Error('Missing login control');
 }
-function view(){fixture.next=fixture.ref=0;return CloudLogin({returnTo:'/chats/selected'});}
+function view(props:{characterName?:string}={}){fixture.next=fixture.ref=0;return CloudLogin({returnTo:'/chats/selected',...props});}
 function submit(tree:ReactNode){find(tree,node=>node.type==='form').props.onSubmit({preventDefault:vi.fn()});}
+function entry(tree:ReactNode,label:string){return find(tree,node=>node.props.role==='radio'&&node.props.children===label);}
+function google(tree:ReactNode){return find(tree,node=>node.props.className==='k-cloud-login__provider');}
 function analytics(tree:ReactNode){return find(find(tree,node=>node.type==='label'&&renderToStaticMarkup(node).includes('Share usage analytics')),node=>node.type==='input');}
 beforeEach(()=>{
   vi.clearAllMocks();fixture.unified=false;fixture.language='en';fixture.refs=[];fixture.effects=[];
@@ -39,13 +41,43 @@ afterEach(()=>vi.unstubAllGlobals());
 
 it('renders both languages without changing the entered email, country or consent',()=>{
   let tree=view(),html=renderToStaticMarkup(tree);
-  expect(html).toContain('Sign in to save your conversations');expect(html).toContain('DeepSeek V4.1 Flash');
+  expect(html).toContain('Create an account to save your conversations');expect(html).toContain('DeepSeek V4.1 Flash');
   expect(html.replace('>日本語<','><')).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u);
   find(tree,node=>node.type==='select'&&node.props['aria-label']==='Language').props.onChange({target:{value:'ja'}});
-  tree=view();html=renderToStaticMarkup(tree);expect(html).toContain('ログインして会話を保存しよう');
+  tree=view();html=renderToStaticMarkup(tree);expect(html).toContain('アカウントを作って会話を保存しよう');
   expect(find(tree,node=>node.type==='input'&&node.props.type==='email').props.value).toBe('fixture@example.test');
   expect(find(tree,node=>node.type==='select'&&node.props['aria-label']==='地域').props.value).toBe('JP');
   expect(fixture.states[1]).toBe(true);expect(fixture.request).not.toHaveBeenCalled();
+});
+it('shows sign-up and log-in as separate labelled entries in both languages',()=>{
+  let tree=view(),html=renderToStaticMarkup(tree);
+  expect(entry(tree,'Sign up').props['aria-checked']).toBe(true);expect(entry(tree,'Log in').props['aria-checked']).toBe(false);
+  for(const text of ['Sign up with Google','Sign up with email','Send sign-up link','Open the link in the email to finish signing up.'])expect(html).toContain(text);
+  entry(tree,'Log in').props.onClick();tree=view();html=renderToStaticMarkup(tree);
+  expect(entry(tree,'Log in').props['aria-checked']).toBe(true);
+  for(const text of ['Welcome back','Log in to pick up your saved conversations.','Log in with Google','Log in with email','Send login link'])expect(html).toContain(text);
+  expect(html).not.toContain('Sign up with');
+  expect(html.replace('>日本語<','><')).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u);
+  expect(renderToStaticMarkup(view({characterName:'Mina'}))).toContain('Welcome back. Log in to continue with Mina');
+  fixture.language='ja';tree=view();html=renderToStaticMarkup(tree);
+  expect(entry(tree,'ログイン').props['aria-checked']).toBe(true);expect(entry(tree,'新規登録').props['aria-checked']).toBe(false);
+  for(const text of ['おかえりなさい','Googleでログイン','メールでログイン','ログインリンクを送る','届いたメールのリンクを開くとログインできます。'])expect(html).toContain(text);
+  expect(renderToStaticMarkup(view({characterName:'ミナ'}))).toContain('おかえりなさい。ミナとの会話を続けよう');
+  entry(tree,'新規登録').props.onClick();tree=view();html=renderToStaticMarkup(tree);
+  for(const text of ['アカウントを作って会話を保存しよう','Googleで登録','メールで登録','登録リンクを送る','届いたメールのリンクを開くと登録が完了します。'])expect(html).toContain(text);
+  expect(html).not.toContain('おかえりなさい');
+  expect(renderToStaticMarkup(view({characterName:'ミナ'}))).toContain('アカウントを作って、ミナとの会話を保存しよう');
+  expect(fixture.states.slice(0,3)).toEqual(['fixture@example.test',true,'JP']);expect(fixture.request).not.toHaveBeenCalled();
+});
+it('sends the same login request from either entry',async()=>{
+  fixture.request.mockResolvedValue({});view();fixture.effects[0]();
+  google(view()).props.onClick();
+  await vi.waitFor(()=>expect(fixture.states[5]).toBe('email'));
+  entry(view(),'Log in').props.onClick();google(view()).props.onClick();
+  await vi.waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(2));
+  const [signup,login]=fixture.request.mock.calls;
+  expect(signup[0]).toBe('auth/login');expect(login[0]).toBe('auth/login');
+  expect(JSON.parse(login[1].body)).toEqual(JSON.parse(signup[1].body));expect(JSON.parse(login[1].body).provider).toBe('google');
 });
 it('does not start authentication while provider confirmation is unavailable',()=>{
   fixture.states[9]=false;submit(view());expect(fixture.request).not.toHaveBeenCalled();expect(fixture.remember).not.toHaveBeenCalled();
