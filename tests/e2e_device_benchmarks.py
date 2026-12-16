@@ -131,8 +131,16 @@ async def main():
                     if en:
                         # Exercise the actual MobileRuntime reset path when loading never replies.
                         await page.evaluate('window.__DEVICE_RESEARCH__.pauseLoad(true)')
-                        response = await page.evaluate('window.__DEVICE_RESEARCH__.api("/api/benchmarks",{model_ids:["google-mobile-onnx"],scenarios:["mocha_memory_001"],memory:"off",run_timeout_seconds:10})')
-                        assert response['status'] == 202
+                        # A list refresh can coincide with Start after returning to the original owner.
+                        poll, response = await page.evaluate('''() => Promise.all([
+                            window.__DEVICE_RESEARCH__.api("/api/benchmarks"),
+                            window.__DEVICE_RESEARCH__.api("/api/benchmarks", {
+                                model_ids:["google-mobile-onnx"], scenarios:["mocha_memory_001"],
+                                memory:"off", run_timeout_seconds:10
+                            })
+                        ])''')
+                        assert poll['status'] == 200, poll['status']
+                        assert response['status'] == 202, response
                         await page.wait_for_function('window.__DEVICE_RESEARCH__.status().loading')
                         timed_out = await job(page, response['data']['id'], ['timed_out'])
                         assert timed_out['results'][0]['status'] == 'cancelled'
@@ -140,7 +148,7 @@ async def main():
                         assert (await page.evaluate('window.__DEVICE_RESEARCH__.status()'))['terminations'] >= 1
                         await page.evaluate('window.__DEVICE_RESEARCH__.pauseLoad(false)')
                         response = await page.evaluate('window.__DEVICE_RESEARCH__.api("/api/benchmarks",{model_ids:["google-mobile-onnx"],scenarios:["advanced_mocha_sfw_100"],memory:"on",history_turn_limit:2,memory_options:{top_k:3,budget_tokens:200},seed:73})')
-                        assert response['status'] == 202
+                        assert response['status'] == 202, response
                         long_run = await job(page, response['data']['id'], ['completed'])
                         assert long_run['planned_turns'] == 100 and long_run['current']['turns_completed'] == 100
                         assert long_run['results'][0]['seed'] == 73

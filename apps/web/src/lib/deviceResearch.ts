@@ -143,21 +143,23 @@ async function interrupt(owner:string,entry:ResearchExperimentSummary):Promise<R
   }
   return {meta:record.meta,revision:record.revision,...(record.job_id===undefined?{}:{job_id:record.job_id})};
 }
+const pendingJob=(job:Value)=>job.status==='queued'||job.status==='running';
 async function recover(owner:string) {
   if(!navigator.locks)throw fail('Web Locks are required for on-device research',503);
-  await navigator.locks.request(deviceExecutionLockName(owner),{ifAvailable:true},async lock=>{
-    if(!lock)return;
+  return navigator.locks.request(deviceExecutionLockName(owner),{ifAvailable:true},async lock=>{
+    if(!lock)return false;
     const experiments=await listResearchExperiments(owner);
     for(let i=0;i<experiments.length;i++)if(experiments[i].meta.status==='running')experiments[i]=await interrupt(owner,experiments[i]);
     for(const record of await list<Value>(owner,'request'))if(record.status==='running'){
       record.status='interrupted';record.revision=await write(owner,'request',record.id,record);
     }
-    for(const job of await list<Value>(owner,'benchmark'))if(['queued','running'].includes(job.status)){
+    for(const job of await list<Value>(owner,'benchmark'))if(pendingJob(job)){
       const results=new Map(job.results.map((r:Value)=>[r.experiment_id,r]));
       for(const record of experiments.filter(e=>e.job_id===job.id))results.set(record.meta.experiment_id,record.meta);
       job.status='interrupted';job.finished_at=new Date().toISOString();job.results=[...results.values()];
       await updateJob(owner,job.id,()=>job);
     }
+    return true;
   });
 }
 function request(body:Value) {
@@ -359,19 +361,24 @@ async function startBenchmark(owner:string,body:Value,generate:Generate,compile:
   return started;
 }
 async function benchmarkRoute(path:string,method:string,body:Value,owner:string,generate:Generate,compile:Compile,signal?:AbortSignal) {
+  if(!navigator.locks)throw fail('Web Locks are required for on-device research',503);
   if(path==='/api/benchmarks'){
     if(method==='POST')return startBenchmark(owner,body,generate,compile);
     if(method!=='GET')throw fail('Benchmarks require GET or POST',405);
-    await recover(owner);return json({jobs:(await list<Value>(owner,'benchmark')).sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,50).map(publicJob)});
+    // An idle poll must not take the execution lock away from a concurrent Start.
+    let jobs=await list<Value>(owner,'benchmark');
+    if(jobs.some(pendingJob)&&await recover(owner))jobs=await list<Value>(owner,'benchmark');
+    return json({jobs:jobs.sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,50).map(publicJob)});
   }
   const match=path.match(/^\/api\/benchmarks\/([^/]+)(?:\/(export|cancel))?$/);
   if(!match)throw fail('Benchmark route not found',404);
-  const id=identifier(match[1]).toLowerCase();await recover(owner);
+  const id=identifier(match[1]).toLowerCase();
   let job=await readJob(owner,id);
+  if(pendingJob(job)&&await recover(owner))job=await readJob(owner,id);
   if(match[2]==='cancel'){
     if(method!=='POST')throw fail('Cancel requires POST',405);
-    if(['queued','running'].includes(job.status)){
-      job=await updateJob(owner,id,current=>({...current!,cancel_requested:['queued','running'].includes(current!.status)||current!.cancel_requested}));
+    if(pendingJob(job)){
+      job=await updateJob(owner,id,current=>({...current!,cancel_requested:pendingJob(current!)||current!.cancel_requested}));
       if(active?.owner===owner&&active.request===id)active.controller.abort('cancelled');
       const channel=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel(key(owner,'control'));
       channel?.postMessage({id,type:'cancel'});channel?.close();
