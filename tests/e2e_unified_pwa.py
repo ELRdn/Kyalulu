@@ -10,7 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from playwright.async_api import async_playwright, expect
@@ -555,13 +555,13 @@ async def check(dist, output):
                         await palette_input.wait_for()
                         assert await palette_options.filter(has_text='Studio').count() == 0
                         assert await palette_options.filter(has_text='スタジオ').count() == 0
-                        await palette_input.fill('butler')
+                        await palette_input.fill('シオン')
                         await palette_options.nth(1).wait_for()
                         palette_results = await page.locator('.k-cmd__label').all_text_contents()
                         alternate_language = 'ja' if language == 'en' else 'en'
                         await language_in_place(page, alternate_language)
                         await page.get_by_role('combobox', name='Search' if alternate_language == 'en' else '検索', exact=True).wait_for()
-                        assert await palette_input.input_value() == 'butler'
+                        assert await palette_input.input_value() == 'シオン'
                         assert (await page.locator('.k-cmd__label').all_text_contents())[1:] == palette_results[1:]
                         previous_url = page.url
                         await palette_input.dispatch_event('keydown', {'key': 'Enter', 'code': 'Enter', 'isComposing': True, 'keyCode': 229})
@@ -569,20 +569,21 @@ async def check(dist, output):
                         await palette_input.press('Enter')
                         search = page.locator('.k-discover-search input')
                         await search.wait_for()
-                        assert await search.input_value() == 'butler'
+                        assert await search.input_value() == 'シオン'
                         # Explore filters by the most-used author tags (docs/MOBILE_UX_SPEC.md §5.5).
                         tag_group = page.get_by_role('group', name='Filter by tag' if alternate_language == 'en' else 'タグで絞り込む')
-                        await tag_group.get_by_role('button', name='#執事', exact=True).click()
-                        await expect(tag_group.get_by_role('button', name='#執事', exact=True)).to_have_attribute('aria-pressed', 'true')
-                        assert 'tag=' in page.url and 'q=butler' in page.url
+                        await tag_group.get_by_role('button', name='#獣人', exact=True).click()
+                        await expect(tag_group.get_by_role('button', name='#獣人', exact=True)).to_have_attribute('aria-pressed', 'true')
+                        filters = parse_qs(urlsplit(page.url.split('#/', 1)[-1]).query)
+                        assert filters.get('tag') == ['獣人'] and filters.get('q') == ['シオン']
                         links = await page.locator('.k-char-card').evaluate_all('(cards)=>cards.map(c=>c.getAttribute("href"))')
                         assert len(links) == 1 and 'butler' in links[0]
                         previous_url = page.url
                         await language_in_place(page, language)
                         await page.get_by_role('textbox', name='Search characters' if language == 'en' else 'キャラクターを検索', exact=True).wait_for()
-                        assert page.url == previous_url and await search.input_value() == 'butler'
+                        assert page.url == previous_url and await search.input_value() == 'シオン'
                         assert await page.locator('.k-char-card').evaluate_all('(cards)=>cards.map(c=>c.getAttribute("href"))') == links
-                        await search.fill('執事')
+                        await search.fill('メイド')
                         assert await page.locator('.k-char-card').evaluate_all('(cards)=>cards.map(c=>c.getAttribute("href"))') == links
                         assert await page.get_by_role('tab').count() == 0
                         assert not await page.evaluate('document.documentElement.scrollWidth > innerWidth')

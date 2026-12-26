@@ -242,7 +242,10 @@ function Mobile() {
         <div className="m-card"><h2>プライバシー</h2><p>会話を推論サーバーへ送信しません。モデル取得時はHugging Face、アプリ取得時はCloudflareへ接続します。解析タグと自動クラウド切替はありません。</p></div>
       </section>}
     </main>
-    {!inChat && <footer className="m-footer">Kyalulu Mobile · 端末内で動くキャラクターAI<br/><a href="source/kyalulu-mobile-source.zip">対応ソース</a> · <a href="licenses/AGPL-3.0.txt">AGPL-3.0</a></footer>}
+    {!inChat && <footer className="m-footer">
+      Kyalulu Mobile · 端末内で動くキャラクターAI<br/>
+      対応ソース　<a href="source/kyalulu-mobile-source.zip">コード</a> · <a href="source/kyalulu-mobile-icons.zip">画像</a> · <a href="licenses/AGPL-3.0.txt">AGPL-3.0</a>
+    </footer>}
     </div>
   </div>;
 }

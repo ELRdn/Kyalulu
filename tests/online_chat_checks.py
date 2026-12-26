@@ -9,6 +9,19 @@ CHUNK_RETRY_DRAFT = "fixture draft retained after script failure"
 DIRECT_FIRST_LINE = "fixture direct first line"
 
 
+async def use_separate_quotes(page):
+    """Simulate a model without the fast-send ceiling for the quote and consent checks."""
+    async def models(route):
+        response = await route.fetch()
+        assert response.ok
+        payload = await response.json()
+        standard = next(model for model in payload["models"] if model["id"] == "cloud-standard")
+        assert standard.pop("one_shot_max_credits") > 0
+        await route.fulfill(response=response, json=payload)
+
+    await page.route("**/api/models?*", models)
+
+
 async def use_separate_opening(page):
     """Exercise the fallback protocol on a server that advertises separate session setup."""
     async def status(route):
@@ -18,6 +31,7 @@ async def use_separate_opening(page):
         await route.fulfill(response=response, json={**payload, "one_shot_chat": False})
 
     await page.route("**/api/mobile/status", status)
+    await use_separate_quotes(page)
 
 
 async def check_direct_entry(browser, origin, entry, cookies):

@@ -25,7 +25,7 @@ from e2e_unified_proxy import free_port, ready
 from e2e_online_character_baseline import DESCRIPTION, fixture, sample
 from online_chat_checks import (
     CHUNK_RETRY_DRAFT, DIRECT_FIRST_LINE, check_chat, check_chat_chunk_recovery, check_direct_entry,
-    check_opening_proxy_fallback, use_separate_opening,
+    check_opening_proxy_fallback, use_separate_opening, use_separate_quotes,
 )
 from online_page_checks import check_guest_pages, check_member_pages, check_page_recovery, check_publication_visibility
 from python.cloud.app import create_app
@@ -311,8 +311,10 @@ async def exercise(origin, upstream, proxy, next_port, caddy, samples, online, *
                                 await page.get_by_role("heading", name="モカちゃん（日常）").wait_for()
                                 await page.reload()
                                 assert await page.locator("article img").evaluate("img => img.complete && img.naturalWidth > 0")
+                                await use_separate_quotes(page)
                                 await complete_login_and_chat(context, page, origin)
                                 original, branch = await check_chat(page, origin)
+                                await page.unroute("**/api/models?*")
                                 created_item, publication = await check_member_pages(page, origin)
                                 await check_publication_visibility(page, origin, ca, publication, visible=False)
                                 await page.goto(origin + "/chats/" + original)
