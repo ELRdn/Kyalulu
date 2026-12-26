@@ -4,17 +4,17 @@ import { useDeviceOwner, useExecutionTarget } from '../../../web/src/lib/appCont
 import type { CharacterOpening } from '../../../web/src/lib/characterHandoff';
 import type { TakeChatStartup } from '../../../web/src/lib/api';
 import { chatModule, routeModule } from './chatRouteModules';
+import { homeModule, discoverModule, characterModule } from './browseRouteModules';
 
-const home = routeModule(() => import('../../../web/src/pages/Home'));
 const profile = routeModule(() => import('../../../web/src/pages/Profile'));
 const published = routeModule(() => import('../../../web/src/pages/Published'));
 const publishedDetail = routeModule(() => import('../../../web/src/pages/Published')
   .then(module => ({ default: module.PublishedDetail })));
 const views = {
-  '/': home,
+  '/': homeModule,
   '/login': routeModule(async () => ({ default: () => null })), // CloudRouteChoice owns sign-in.
-  '/characters/:characterId': routeModule(() => import('../../../web/src/pages/CharacterEntry')),
-  '/discover': routeModule(() => import('../../../web/src/pages/Discover')),
+  '/characters/:characterId': characterModule,
+  '/discover': discoverModule,
   '/published': published,
   '/published/:publicationId': publishedDetail,
   '/works/:workId': routeModule(() => import('../../../web/src/pages/PublicWork')),
@@ -57,7 +57,7 @@ export function useScreenModule(path: ScreenPath, enabled: boolean) {
 
 export function ScreenView({ path, View: loaded, opening, pending, takeChatStartup }: {
   path: ScreenPath;
-  View?: ComponentType<{ opening?: CharacterOpening; takeChatStartup?: TakeChatStartup }>;
+  View?: ComponentType<{ opening?: CharacterOpening; loadingPreview?: ReactNode; takeChatStartup?: TakeChatStartup }>;
   opening?: CharacterOpening;
   takeChatStartup?: TakeChatStartup;
   pending?: ReactNode;
@@ -70,7 +70,7 @@ export function ScreenView({ path, View: loaded, opening, pending, takeChatStart
     (path.startsWith('/research') && target !== 'device');
   const fallback = pending ?? <div className="k-page" aria-busy="true" />;
   const content = <Suspense fallback={fallback}>
-    {View ? <View key={owner} opening={opening} takeChatStartup={takeChatStartup} /> : fallback}
+    {View ? <View key={owner} opening={opening} loadingPreview={pending} takeChatStartup={takeChatStartup} /> : fallback}
   </Suspense>;
   return administrative ? <AdminPage>{content}</AdminPage> : content;
 }

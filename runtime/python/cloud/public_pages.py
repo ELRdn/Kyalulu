@@ -8,6 +8,7 @@ from html import escape
 from urllib.parse import quote
 import yaml
 
+from python.core.author_fields import clean_author_fields
 from python.core.prompt_compiler import CHAR_DIR, list_available
 
 _HEAD = re.compile(r'\s*<(?:title>[^<]*</title|meta (?:name="description"|property="og:[a-z]+")[^>]*)>')
@@ -26,6 +27,10 @@ def official_character(character_id: str, *, include_opening: bool = False) -> d
         return None
     card = {field: data.get(field) for field in ('id', 'display_name', 'description', 'portrait_url', 'hook')}
     if include_opening:
+        # Same public first lines as the browse catalog, without a second catalog read.
+        replies = clean_author_fields(data).get('opening_replies')
+        if replies:
+            card['opening_replies'] = replies
         alternates = data.get('alternate_greetings')
         recommended = data.get('recommended_generation')
         temperature = recommended.get('temperature') if isinstance(recommended, dict) else None
