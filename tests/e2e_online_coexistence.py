@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from playwright.async_api import async_playwright, expect
 from urllib.parse import urlsplit
 from e2e_unified_proxy import free_port, ready
-from e2e_online_character_baseline import fixture, sample
+from e2e_online_character_baseline import DESCRIPTION, fixture, sample
 from online_chat_checks import CHUNK_RETRY_DRAFT, check_chat, check_chat_chunk_recovery, check_opening_proxy_fallback
 from online_page_checks import check_guest_pages, check_member_pages, check_page_recovery, check_publication_visibility
 from python.cloud.app import create_app
@@ -270,7 +270,7 @@ async def exercise(origin, upstream, proxy, next_port, caddy, samples, online, *
                                     missing = await client.get("/unknown/online/route", headers={"Accept": "text/html"})
                                     assert missing.status_code == 404 and "/_next/static/" in missing.text
                                     assert "nonce-" in missing.headers["content-security-policy"]
-                                    for marker in ("og:title", "og:image", 'rel="canonical"', "猫の獣人のお姉さん"):
+                                    for marker in ("og:title", "og:image", 'rel="canonical"', DESCRIPTION):
                                         assert marker in html
                                     component = await client.get(CARD, headers={"RSC": "1"})
                                     assert "no-store" in component.headers["cache-control"]

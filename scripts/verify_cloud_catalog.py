@@ -88,7 +88,7 @@ def main():
                 base = f"http://127.0.0.1:{server.server_port}"
                 page.goto(base + "/#/characters/mocha_sfw", wait_until="networkidle")
                 page.get_by_role("heading", name="モカちゃん（日常）", exact=True).wait_for()
-                assert "今日は何を飲もうか" in page.locator("body").inner_text()
+                assert "今日だけの特別なラテ" in page.locator("body").inner_text()
                 assert page.get_by_role("button", name="会話をはじめる", exact=False).is_enabled()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.screenshot(path=str(OUTPUT / f"mocha-{width}.png"), full_page=True)
