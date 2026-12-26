@@ -22,7 +22,7 @@ from python.cloud.config import CloudConfig
 
 PATH = "/characters/mocha_sfw"
 NAME = "モカちゃん（日常）"
-DESCRIPTION = "猫の獣人のお姉さん"
+DESCRIPTION = "犬獣人のモカ"
 
 
 @asynccontextmanager

@@ -22,8 +22,11 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from playwright.async_api import async_playwright, expect
 from urllib.parse import urlsplit
 from e2e_unified_proxy import free_port, ready
-from e2e_online_character_baseline import fixture, sample
-from online_chat_checks import CHUNK_RETRY_DRAFT, check_chat, check_chat_chunk_recovery, check_opening_proxy_fallback
+from e2e_online_character_baseline import DESCRIPTION, fixture, sample
+from online_chat_checks import (
+    CHUNK_RETRY_DRAFT, DIRECT_FIRST_LINE, check_chat, check_chat_chunk_recovery, check_direct_entry,
+    check_opening_proxy_fallback, use_separate_opening, use_separate_quotes,
+)
 from online_page_checks import check_guest_pages, check_member_pages, check_page_recovery, check_publication_visibility
 from python.cloud.app import create_app
 from python.cloud.auth import SESSION_COOKIE, provider_consent_version
@@ -106,8 +109,8 @@ async def run(dist, caddy, samples, online):
             assert store.balance(owner, db) == 500 - sum(row["charged_credits"] for row in operations)
             assert db.execute("SELECT count(*) FROM operations WHERE owner=?", (other_owner,)).fetchone()[0] == 0
             recovery = db.execute("SELECT state,charged_credits FROM operations WHERE owner=?", (recovery_owner,)).fetchall()
-            assert len(recovery) == 1 and recovery[0]["state"] == "completed" and recovery[0]["charged_credits"] > 0
-            assert store.balance(recovery_owner, db) == 500 - recovery[0]["charged_credits"]
+            assert len(recovery) == 2 and all(row["state"] == "completed" and row["charged_credits"] > 0 for row in recovery)
+            assert store.balance(recovery_owner, db) == 500 - sum(row["charged_credits"] for row in recovery)
             for table in ("credit_holds", "fund_holds"):
                 assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
         with closing(sqlite3.connect(store.config.root / "tenants" / owner / "data.db")) as db:
@@ -119,6 +122,8 @@ async def run(dist, caddy, samples, online):
                               ("fixture signed-in first turn",)).fetchone()[0] == 1
             assert db.execute("SELECT count(*) FROM generations WHERE status='cancelled' AND session_id=?", (original,)).fetchone()[0] == 1
         with closing(sqlite3.connect(store.config.root / "tenants" / recovery_owner / "data.db")) as db:
+            assert db.execute("SELECT count(*) FROM chat_history WHERE role='user' AND content=?",
+                              (DIRECT_FIRST_LINE,)).fetchone()[0] == 1
             assert db.execute("SELECT count(*) FROM chat_history WHERE role='user' AND content=?",
                               (CHUNK_RETRY_DRAFT,)).fetchone()[0] == 1
     print("Verified Cloud chat start, interruption recovery, regeneration, branch, deletion, ledger, rollback and offline restart.")
@@ -270,7 +275,7 @@ async def exercise(origin, upstream, proxy, next_port, caddy, samples, online, *
                                     missing = await client.get("/unknown/online/route", headers={"Accept": "text/html"})
                                     assert missing.status_code == 404 and "/_next/static/" in missing.text
                                     assert "nonce-" in missing.headers["content-security-policy"]
-                                    for marker in ("og:title", "og:image", 'rel="canonical"', "猫の獣人のお姉さん"):
+                                    for marker in ("og:title", "og:image", 'rel="canonical"', DESCRIPTION):
                                         assert marker in html
                                     component = await client.get(CARD, headers={"RSC": "1"})
                                     assert "no-store" in component.headers["cache-control"]
@@ -306,8 +311,10 @@ async def exercise(origin, upstream, proxy, next_port, caddy, samples, online, *
                                 await page.get_by_role("heading", name="モカちゃん（日常）").wait_for()
                                 await page.reload()
                                 assert await page.locator("article img").evaluate("img => img.complete && img.naturalWidth > 0")
+                                await use_separate_quotes(page)
                                 await complete_login_and_chat(context, page, origin)
                                 original, branch = await check_chat(page, origin)
+                                await page.unroute("**/api/models?*")
                                 created_item, publication = await check_member_pages(page, origin)
                                 await check_publication_visibility(page, origin, ca, publication, visible=False)
                                 await page.goto(origin + "/chats/" + original)
@@ -410,6 +417,7 @@ async def exercise(origin, upstream, proxy, next_port, caddy, samples, online, *
                                     member_context = await lab.new_context(locale="ja-JP", service_workers="block")
                                     await member_context.add_cookies(await context.cookies(origin))
                                     member = await member_context.new_page()
+                                    await use_separate_opening(member)
                                     member.on("pageerror", lambda error: violations.append(str(error)))
                                     await member.route(markdown_url, hold_markdown)
                                     await member.goto(origin + CARD)
@@ -517,6 +525,8 @@ async def exercise(origin, upstream, proxy, next_port, caddy, samples, online, *
                                                        "secure": True, "httpOnly": True, "sameSite": "Lax"}
                                     await check_chat_chunk_recovery(lab, origin, CARD, [recovery_cookie], chat_scripts)
                                     await check_opening_proxy_fallback(lab, origin, CARD, recovery_cookie)
+                                    # The main fixture already performs six generations in a minute.
+                                    await check_direct_entry(lab, origin, CARD, [recovery_cookie])
                                     await check_page_recovery(lab, origin, create_scripts)
                                 finally:
                                     resume_markdown.set()

@@ -82,6 +82,22 @@ async def main():
                     await expect(nav).to_contain_text('101–150 / 150')
                     await expect(page.locator('.k-msg')).to_have_count(50)
                     await page.wait_for_load_state('networkidle')
+                    # Reading earlier messages survives a viewport change (e.g. the software keyboard).
+                    messages = page.locator('.k-chat-messages')
+                    jump = page.locator('.k-chat-jump button')
+                    await messages.evaluate('el => { el.scrollTop = 180; }')
+                    await expect(jump).to_be_visible()
+                    top = await messages.evaluate('el => el.scrollTop')
+                    await page.set_viewport_size({'width': width, 'height': 610})
+                    await page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+                    assert abs(await messages.evaluate('el => el.scrollTop') - top) < 2
+                    await jump.click()
+                    await expect(jump).to_have_count(0)
+                    await page.wait_for_function('''() => {
+                        const el = document.querySelector('.k-chat-messages');
+                        return el.scrollHeight - el.clientHeight - el.scrollTop < 2;
+                    }''')
+                    await page.set_viewport_size({'width': width, 'height': 852})
                     initial_reads = await page.evaluate('window.__pagePartsReads')
                     assert initial_reads == 1, f'Closed panels/settings/list must share one body read: {initial_reads}'
                     await composer.fill(DRAFT)

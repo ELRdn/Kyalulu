@@ -92,13 +92,16 @@ it('preserves explicit filenames and recovers from malformed UTF-8 headers',asyn
   await link({href:'/api/creator/persona/id/export',download:'../persona.json'}).props.onClick(event());expect(anchor.download).toBe('persona.json');
 });
 it('prevents imported device metadata from loading third-party images or bypassing the Runtime transport',()=>{
-  for(const src of ['https://invalid.test/tracking.png','/api/library/assets/private']){
+  for(const src of ['https://invalid.test/tracking.png','/api/library/assets/private','/icons/unknown.webp']){
     const image=RuntimeImage({src,alt:'Private',srcSet:'https://invalid.test/large.png'});
     expect(image.type).toBe('span');expect(image.props.role).toBe('img');expect(image.props['aria-label']).toBe('Private');
   }
   expect(apiFetch).not.toHaveBeenCalled();
 });
-it('retains bundled mascot images without honoring untrusted device srcSet',()=>{
-  const image=RuntimeImage({src:'/mascot/kyalulu.webp',srcSet:'https://invalid.test/large.png'});
-  expect(image.type).toBe('img');expect(image.props.src).toBe('/mascot/kyalulu.webp');expect(image.props.srcSet).toBeUndefined();
+it.each(['/mascot/kyalulu.webp', '/icons/mocha-cafe.webp', '/icons/lyra-wand.webp', '/icons/lyla-bar.webp'])(
+  'retains bundled %s without honoring untrusted device srcSet', src => {
+    const image = RuntimeImage({ src, srcSet: 'https://invalid.test/large.png' });
+    expect(image.type).toBe('img');
+    expect(image.props.src).toBe(src);
+    expect(image.props.srcSet).toBeUndefined();
 });

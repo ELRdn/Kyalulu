@@ -114,6 +114,7 @@
 
 /* Design 04 / P4: mascot + title, one settings card, outlined provider buttons, quiet links. */
 .k-cloud-login__head { display: flex; align-items: center; gap: 12px; text-align: left; }
+.k-cloud-login__head > div { min-width: 0; overflow-wrap: anywhere; }
 .k-cloud-login__head img { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }
 .k-cloud-login .k-cloud-login__head h2 { margin: 0; font-size: 17px; font-weight: 700; text-align: left; letter-spacing: 0; line-height: 1.5; }
 .k-cloud-login .k-cloud-login__head p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
@@ -129,11 +130,16 @@
 .k-cloud-login__caret { transform: rotate(90deg); }
 .k-cloud-login__email[open] .k-cloud-login__caret { transform: rotate(-90deg); }
 .k-cloud-login .k-connect-screen__body > .k-btn--ghost { color: var(--text-muted); font-weight: 500; }
-.k-cloud-login--sheet .k-connect-screen__body { padding: 0; border: 0; background: none; }
-.k-cloud-login__sheet.k-dialog--sheet, .k-cloud-login__sheet { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 20px; padding: 24px; }
-@media (max-width: 767px) {
-  .k-cloud-login__sheet.k-dialog--sheet { border-radius: 20px 20px 0 0; border-width: 1px 0 0; padding: 22px 20px calc(16px + env(safe-area-inset-bottom)); }
+.k-cloud-login--sheet .k-connect-screen__body {
+  padding: 0 6px;
+  margin-inline: -6px;
+  border: 0;
+  background: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
+.k-cloud-login__sheet.k-dialog--sheet { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 20px; padding: 52px 24px 24px; }
+.k-cloud-login__sheet .k-dialog-close { top: 4px; }
 
 /* Design 41: a failed sign-in replaces the form with two ways forward. */
 .k-cloud-login__failed { display: grid; justify-items: center; gap: 10px; padding: 24px 0 0; text-align: center; }
@@ -142,7 +148,7 @@
 .k-cloud-login__failed .k-btn { width: 100%; min-height: 48px; border-radius: 24px; font-size: 15px; }
 .k-cloud-login__failed .k-cloud-login__failed-title + .k-btn { margin-top: 4px; }
 .k-cloud-login__head p { font-weight: 400; }
-.k-cloud-login__email .k-btn { width: 100%; font-size: 15px; }
+.k-cloud-login__email .k-btn { width: 100%; font-size: 15px; margin-block: 12px 6px; }
 /* Design 44: with email open, the provider button steps aside. */
 .k-connection__form:has(.k-cloud-login__email[open]) .k-cloud-login__provider { display: none; }
 .k-cloud-login__email small { display: block; font-size: 12px; color: var(--text-muted); }
@@ -159,14 +165,14 @@
 .k-cloud-login .k-cloud-login__consent input[type='checkbox']:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
 .k-cloud-login .k-connection__form { gap: 14px; margin: 14px 0 0; }
 .k-cloud-login .k-connection__form > .k-cloud-login__provider { min-height: 50px; border-radius: 25px; gap: 10px; background: var(--bg-surface); font-size: 15px; font-weight: 700; }
-.k-cloud-login__email summary { min-height: 40px; font-size: 14px; }
+.k-cloud-login__email summary { min-height: 44px; font-size: 14px; }
 .k-cloud-login__head img { width: 52px; height: 52px; }
-.k-cloud-login .k-cloud-login__head h2 { font-size: 16px; line-height: 24px; }
+.k-cloud-login .k-cloud-login__head h2 { font-size: 16px; line-height: 24px; text-wrap: balance; }
 .k-cloud-login .k-cloud-login__head p { line-height: 20px; }
 .k-cloud-login--sheet .k-connect-screen__body { display: flex; flex-direction: column; }
-.k-cloud-login--sheet .k-connect-screen__body > .k-btn--ghost { order: 8; width: auto; align-self: center; min-height: 20px; margin-top: 14px; padding: 0; font-size: 13px; }
+.k-cloud-login--sheet .k-connect-screen__body > .k-btn--ghost { order: 8; width: auto; align-self: center; min-height: 44px; margin-top: 4px; padding: 0 16px; font-size: 13px; }
 .k-cloud-login--sheet .k-cloud-login .k-cloud-login__destination, .k-cloud-login.k-cloud-login--sheet .k-cloud-login__destination { order: 9; margin: 12px 0 0; padding: 0; border: 0; background: none; font-size: 11px; line-height: 1.6; color: var(--text-muted); }
 @media (max-width: 767px) {
-  .k-cloud-login__sheet.k-dialog--sheet { position: relative; border-radius: 24px 24px 0 0; padding: 28px 20px calc(28px + env(safe-area-inset-bottom)); }
-  .k-cloud-login__sheet.k-dialog--sheet::before { content: ''; position: absolute; top: 10px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--border-strong); }
+  .k-cloud-login__sheet.k-dialog--sheet { border-radius: 24px 24px 0 0; border-width: 1px 0 0; padding: 52px 20px max(20px, env(safe-area-inset-bottom)); }
+  .k-cloud-login__sheet .k-dialog-grip { height: 44px; margin: -48px auto 4px; }
 }

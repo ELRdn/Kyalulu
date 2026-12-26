@@ -87,6 +87,15 @@ const uncertainSaveSuffix = ' この下書きと保存IDは残っています。
 export function friendlyError(raw: unknown, language: Language = typeof window === 'undefined' ? 'ja' : preferences().language): FriendlyError {
   const en = language === 'en';
   const text = String(raw ?? "").replace(/^(Type)?Error:\s*/, "").trim();
+  if (text === 'generation_rate_limited') return { message: en
+    ? 'You’ve reached the short-term message limit. Wait a moment and check the send result before trying again.'
+    : '短時間に送れるメッセージの上限に達しました。少し待ってから、送信結果を確認してください。' };
+  if (text === 'quote_rate_limited') return { message: en
+    ? 'Too many cost estimates were requested. Wait a moment before requesting another estimate.'
+    : '短時間に見積もりを依頼できる回数の上限に達しました。少し待ってからもう一度お試しください。' };
+  if (text === 'generation_queue_full') return { message: en
+    ? 'The reply queue is full. Wait a moment and check the send result.'
+    : '返信のリクエストが混み合っています。少し待ってから、送信結果を確認してください。' };
   if (text.endsWith(uncertainSaveSuffix)) return { message: friendlyError(text.slice(0,-uncertainSaveSuffix.length),language).message + (en
     ? ' This draft and its save ID are retained. Saving again without changes checks the result using the same ID. Check the saved library result before changing the content.' : uncertainSaveSuffix) };
   if (text.startsWith(erasedCleanupPrefix)) {

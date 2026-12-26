@@ -24,7 +24,7 @@ const fixture = vi.hoisted(() => ({ language: 'en', administrative: false, guest
 vi.mock('../lib/capabilities',()=>({useCapabilities:()=>({capabilities:null})}));
 vi.mock('./ui/Dialog',()=>({useConfirm:()=>[null,vi.fn()]}));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(),
-  useEffect: vi.fn(), useMemo: (fn: () => unknown) => fn(), useCallback: (fn: unknown) => fn,
+  useEffect: vi.fn(), useLayoutEffect: vi.fn(), useMemo: (fn: () => unknown) => fn(), useCallback: (fn: unknown) => fn,
   useRef: (initial: unknown) => ({ current: initial }),
   useState: (initial: unknown) => [fixture.states[fixture.next++] ?? (typeof initial === 'function' ? initial() : initial), vi.fn()],
 }));
@@ -194,6 +194,17 @@ it('lists chats newest first with pinned ones on top in both display languages',
     const pinned = render();
     expect(pinned).toContain(language === 'en' ? 'Pinned' : 'ピン留め');
     expect(pinned.indexOf('href="/chats/old"')).toBeLessThan(pinned.indexOf('href="/chats/new"'));
+    fixture.pinned = [];
+    const search = (query: string) => renderToStaticMarkup(view(ChatsLanding,
+      [sessions, [], false, null, null, 0, characters, query, true]));
+    const oldest = search('');
+    expect(oldest.indexOf('href="/chats/old"')).toBeLessThan(oldest.indexOf('href="/chats/new"'));
+    fixture.pinned = ['new'];
+    const pinnedNewest = search('');
+    expect(pinnedNewest.indexOf('href="/chats/new"')).toBeLessThan(pinnedNewest.indexOf('href="/chats/old"'));
+    expect(search('ＥＡＲＬＩＥＲ')).toContain('href="/chats/old"');
+    expect(search('ＥＡＲＬＩＥＲ')).not.toContain('href="/chats/new"');
+    expect(search('missing')).toContain(language === 'en' ? 'No matching conversations.' : '一致するトークはありません。');
     fixture.pinned = [];
   }
   expect(fixture.fetch).not.toHaveBeenCalled();

@@ -20,6 +20,15 @@ export default function DeviceSettings({ advanced = false }: { advanced?: boolea
   const [interests,setInterests]=useState(false),[ready,setReady]=useState(new Set<string>()),[busy,setBusy]=useState(''),[error,setError]=useState('');
   const [progress,setProgress]=useState({loaded:0,total:1,stage:''}),abort=useRef<AbortController|null>(null);
   const [dialog,confirm]=useConfirm();
+  useEffect(() => {
+    if (target !== 'device' || !globalThis.location?.hash?.endsWith('#device-models')) return;
+    const frame = requestAnimationFrame(() => {
+      const heading = document.getElementById('device-models');
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
   useEffect(()=>{if(target==='device')void readyModels().then(setReady).catch(e=>setError(String(e)));return()=>abort.current?.abort();},[target]);
   return <section className="k-section">{dialog}{!advanced && <><h2 className="k-section__title">Kyalulu</h2>
     <label>{t.language}<select aria-label={t.language} value={language} onChange={e=>savePreferences({...preferences(),language:e.target.value as 'ja'|'en'})}><option value="ja">日本語</option><option value="en">English</option></select></label>
@@ -28,7 +37,7 @@ export default function DeviceSettings({ advanced = false }: { advanced?: boolea
     {target==='pc'&&<RemoteConnections/>}
     {target==='device'&&<RuntimeSyncSettings/>}
     {target==='device'&&<p><Link to="/research">{en?'On-device research and ratings':'端末内の比較・評価'}</Link></p>}
-    {target==='device'&&<><p><Link to="/migration">{t.migration}</Link></p><h3>{t.prepare}</h3><div className="k-unified-models">{MODELS.map(model=><div className="k-unified-model" key={model.id}>
+    {target==='device'&&<><p><Link to="/migration">{t.migration}</Link></p><h3 id="device-models" tabIndex={-1}>{t.prepare}</h3><div className="k-unified-models">{MODELS.map(model=><div className="k-unified-model" key={model.id}>
       <div><strong>{model.name}</strong><small>{formatBytes(modelBytes(model))} · {ready.has(model.id)?en?'Ready':'保存済み':model.runtime}</small></div>
       {busy===model.id?<Button variant="secondary" onClick={()=>abort.current?.abort()}>{en?'Cancel':'中止'}</Button>:<div className="k-unified-actions">
         <Button disabled={!!busy||generation||!model.files.length} onClick={async()=>{

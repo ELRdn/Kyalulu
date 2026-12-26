@@ -1,12 +1,16 @@
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { RuntimeImage } from '../components/RuntimeMedia';
-import { useEffect, useMemo, useRef, useState } from "react";
+import CharacterArt from '../components/ui/CharacterArt';
+import ShareCharacter from '../components/ui/ShareCharacter';
+import { canGoBackInApp, revealCharacterArt } from '../lib/browseReturn';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
 import { type CharacterInfo, type SessionInfo, type WorldInfo } from "../lib/api";
 import Button from "../components/ui/Button";
 import EmptyState from "../components/ui/EmptyState";
 import Icon from "../components/ui/Icon";
 import Avatar from "../components/ui/Avatar";
+import WorldCard from "../components/ui/WorldCard";
 import Dialog from "../components/ui/Dialog";
 import ScenePreview from "../components/ScenePreview";
 import { moodsOf } from "../lib/moodTaxonomy";
@@ -25,7 +29,15 @@ import { executionTarget, useLanguage } from '../lib/appContext';
 import { cloudOwner } from '../lib/cloudMode';
 import { characterSessionOptions, readCharacterDraft, readPendingStart as readPending, saveCharacterDraft, takeCharacterHandoff, type CharacterOpening } from '../lib/characterHandoff';
 
-type Character = CharacterInfo & { nsfw?: boolean; species?: string; age?: string; personality?: string; speaking_style?: string; portrait_urls?: string[] };
+type Character = CharacterInfo & {
+  nsfw?: boolean;
+  species?: string;
+  age?: string;
+  personality?: string;
+  speaking_style?: string;
+  portrait_urls?: string[];
+  supporting_characters?: { display_name: string; portrait_url: string }[];
+};
 
 // Survives the OAuth round trip so the same chat starts after login (docs/MOBILE_UX_SPEC.md §2).
 const PENDING = PENDING_START;
@@ -37,13 +49,13 @@ function splitDescription(text: string): [string, string] {
   return m ? [m[1], m[2].trim()] : [t, ""];
 }
 
-export default function CharacterEntry({ opening }: { opening?: CharacterOpening } = {}) {
+export default function CharacterEntry({ opening, loadingPreview }: { opening?: CharacterOpening; loadingPreview?: ReactNode } = {}) {
   const language = useLanguage(), en = language === 'en';
   const access = useRuntimeAccess();
   const guest = isCloudGuest(access);
   const draftScope = access.cloud_mode && executionTarget() === 'cloud' ? (guest ? 'guest' : cloudOwner()) : undefined;
   const { characterId } = useParams<{ characterId: string }>();
-  const { search } = useLocation();
+  const { search, hash } = useLocation();
   const navigate = useNavigate();
   const transfer = new URLSearchParams(search).get('start');
   const [profileTransfer, showProfileFor] = useState<string | null>(null);
@@ -62,6 +74,7 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
   const [detailsTab, setDetailsTab] = useState<'about' | 'profile' | 'worlds'>('about');
   const [loginOpen, setLoginOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const composer = useRef<HTMLInputElement>(null);
   const [repliesOpen, setRepliesOpen] = useState(true);
   const phone = useMediaQuery('(max-width: 767px)');
   const [adult] = useAdultContent();
@@ -86,9 +99,10 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
 
   useEffect(() => {
     setGreetingIndex(0);
-    setDetailsOpen(false);
+    setDetailsOpen(hash === '#about');
+    setDetailsTab('about');
     setRepliesOpen(true);
-  }, [characterId]);
+  }, [characterId, hash]);
 
   useEffect(() => {
     let saved = '';
@@ -181,6 +195,7 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
   }, [characters, character, adult]);
 
   if (loading || handoffOpening) {
+    if (loadingPreview) return loadingPreview;
     return (
       <div className="k-plot" aria-busy="true">
         <div className="k-plot-hero k-skeleton-card" />
@@ -253,6 +268,7 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
   const mySessions = sessions.filter((s) => s.count > 0 && s.character_id === character.id);
   const isSaved = saved.includes(character.id);
   const replies = character.opening_replies ?? [];
+  const cast = character.supporting_characters ?? [];
   const facts = [
     [en ? 'Species' : '種族', character.species],
     [en ? 'Age' : '年齢', character.age],
@@ -263,17 +279,13 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
 
   const resume = () => mySessions[0] && navigate(`/chats/${encodeURIComponent(mySessions[0].session_id)}`);
   const save = () => toggleSaved(character.id);
-  const share = () => {
-    const url = location.href;
-    if (navigator.share) void navigator.share({ title: name, url }).catch(() => {});
-    else void navigator.clipboard?.writeText(url);
-  };
-  const back = () => (window.history.length > 1 ? navigate(-1) : navigate("/discover"));
+  const back = () => (canGoBackInApp() ? navigate(-1) : navigate("/discover"));
 
   return (
     <div className="k-plot">
-      <div className="k-plot-hero">
-        {portrait ? <RuntimeImage src={portrait} alt={name} sizes="(min-width: 1200px) 440px, (max-width: 640px) 100vw, 640px" loading="eager" fetchPriority="high" /> : <span className="k-char-card__initial" aria-hidden="true">{name.trim().charAt(0)}</span>}
+      <div className="k-plot-hero" ref={revealCharacterArt} key={character.id}>
+        <CharacterArt id={character.id} name={name} src={portrait} alt={name} eager
+          sizes="(min-width: 1200px) 448px, (min-width: 960px) 36vw, (max-width: 640px) 100vw, 640px" />
       </div>
 
       <header className="k-plot-bar">
@@ -282,7 +294,7 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
         <button type="button" className={`k-plot-bar__btn ${isSaved ? "is-on" : ""}`} onClick={save} aria-pressed={isSaved} aria-label={isSaved ? (en ? 'Unsave' : '保存を解除') : guest ? (en ? 'Save in this browser' : 'このブラウザに保存する') : (en ? 'Save' : '保存する')}>
           <Icon name="bookmark" size={20} />
         </button>
-        <button type="button" className="k-plot-bar__btn" onClick={share} aria-label={en ? 'Share' : '共有'}><Icon name="share" size={20} /></button>
+        <ShareCharacter name={name} en={en} />
       </header>
 
       <div className="k-plot-body">
@@ -312,7 +324,7 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
             ))}
           </div>
         )}
-        {greeting && <ScenePreview name={name} seed={character.id} portrait={portrait} content={greeting} />}
+        {greeting && <ScenePreview key={greetingIndex} name={name} seed={character.id} portrait={portrait} content={greeting} />}
 
         {error && (
           <p role="alert" className="k-inline-error">
@@ -321,32 +333,57 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
         )}
 
         <div className="k-plot-cta">
-          <form className="k-plot-composer" onSubmit={(e) => { e.preventDefault(); void start(draft.trim(), draftScope); }}>
-            <input value={draft} onChange={(e) => editDraft(e.target.value)} placeholder={phone ? (en ? 'Message' : 'メッセージ') : en ? `Say something to ${shortName}` : `${shortName}に話しかける`} aria-label={en ? 'First message' : '最初のメッセージ'} disabled={starting} />
-            <button type="submit" className="k-plot-cta__main" disabled={starting} aria-label={starting ? (en ? 'Preparing…' : '準備中…') : (en ? 'Start conversation' : '会話をはじめる')}><Icon name="arrowUp" size={20} strokeWidth={2.2} /></button>
-          </form>
-          {replies.length > 0 && repliesOpen && (
-            <div className="k-plot-replies" role="group" aria-labelledby="k-plot-replies-title">
+          {replies.length > 0 && repliesOpen && !draft && (
+            <div id="k-plot-replies" className="k-plot-replies" role="group" aria-labelledby="k-plot-replies-title">
               <div className="k-plot-replies__head">
                 <span id="k-plot-replies-title">{en ? 'Pick a first line' : '最初の一言を選ぶ'}</span>
-                <button type="button" className="k-plot-replies__close" onClick={() => setRepliesOpen(false)} aria-label={en ? 'Close' : '閉じる'}><Icon name="close" size={18} /></button>
+                <button type="button" className="k-plot-replies__close" onClick={() => setRepliesOpen(false)} aria-label={en ? 'Hide suggestions' : '候補を閉じる'}><Icon name="close" size={18} /></button>
               </div>
-              {replies.map((reply) => <button key={reply} type="button" className="k-starter" onClick={() => void start(reply)} disabled={starting}>{reply}</button>)}
-              <p className="k-plot-replies__note">{en ? 'Tap to start the conversation' : 'タップで会話をはじめます'}</p>
+              <div className="k-plot-replies__choices">
+                {replies.map((reply) => <button key={reply} type="button" className="k-starter" onClick={() => {
+                  if (guest || !access.cloud_mode) return start(reply);
+                  // In a signed-in Cloud session, only an explicit submit may spend credits.
+                  editDraft(reply);
+                  composer.current?.focus();
+                }} disabled={starting}>
+                  <span>{reply}</span><Icon name="arrowUp" size={16} />
+                </button>)}
+              </div>
             </div>
           )}
+          <form className="k-plot-composer" onSubmit={(e) => { e.preventDefault(); void start(draft.trim(), draftScope); }}>
+            {replies.length > 0 && !repliesOpen && !draft && <button type="button" className="k-plot-replies__open"
+              onClick={() => setRepliesOpen(true)} aria-label={en ? 'Show suggestions' : '候補を表示'}><Icon name="chat" size={21} /></button>}
+            <input ref={composer} value={draft} onChange={(e) => editDraft(e.target.value)} placeholder={phone ? (en ? 'Message' : 'メッセージ') : en ? `Say something to ${shortName}` : `${shortName}に話しかける`} aria-label={en ? 'First message' : '最初のメッセージ'} disabled={starting} />
+            <button type="submit" className="k-plot-cta__main" disabled={starting} aria-label={starting ? (en ? 'Preparing…' : '準備中…') : (en ? 'Start conversation' : '会話をはじめる')}><Icon name="arrowUp" size={20} strokeWidth={2.2} /></button>
+          </form>
         </div>
       </div>
 
-      <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} label={en ? `About ${name}` : `${name}の詳細`} sheet width={560}>
+      <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} label={en ? `About ${name}` : `${name}の詳細`}
+        dismissLabel={en ? 'Close' : '閉じる'} sheet width={560}>
         <div className="k-plot-details">
-          <div className="k-plot-details__tabs" role="tablist">
+          <div className="k-plot-details__tabs" role="tablist" aria-label={en ? 'Character details' : 'キャラ詳細'}>
             {(['about', 'profile', 'worlds'] as const).map((tab) => (
-              <button key={tab} type="button" role="tab" aria-selected={detailsTab === tab} className={detailsTab === tab ? 'is-active' : ''} onClick={() => setDetailsTab(tab)}>
+              <button key={tab} type="button" role="tab" id={`detail-${tab}`} aria-selected={detailsTab === tab}
+                tabIndex={detailsTab === tab ? 0 : -1} aria-controls="detail-content"
+                className={detailsTab === tab ? 'is-active' : ''} onClick={() => setDetailsTab(tab)}
+                onKeyDown={event => {
+                  const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll('button'));
+                  const index = tabs.indexOf(event.currentTarget);
+                  const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
+                  if (next === undefined) return;
+                  event.preventDefault();
+                  const target = tabs[(next + tabs.length) % tabs.length];
+                  target.focus();
+                  target.click();
+                }}>
                 {tab === 'about' ? (en ? 'About' : '紹介') : tab === 'profile' ? (en ? 'Profile' : 'プロフィール') : (en ? 'Worlds' : 'ワールド')}
               </button>
             ))}
           </div>
+          <div key={detailsTab} className="k-plot-details__content" id="detail-content" role="tabpanel"
+            aria-labelledby={`detail-${detailsTab}`} tabIndex={0}>
           {detailsTab === 'about' && <>
             {character.description && <p className="k-plot-text">{character.description}</p>}
             {moods.length > 0 && <div className="k-chip-row">{moods.map((m) => <Link key={m.tag} className="k-chip" to={`/discover?mood=${encodeURIComponent(m.tag)}`}>#{m.label}</Link>)}</div>}
@@ -357,13 +394,17 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
                 <span className="k-plot-creator__sub">{character.official ? (en ? 'Official character' : '公式キャラ') : en ? 'A character you imported' : 'あなたが取り込んだキャラクター'}</span>
               </div>
               {character.library_revision && <Link to={`/create?edit=${character.id}`} className="k-plot-creator__edit"><Icon name="edit" size={14} /> {en ? 'Edit' : '編集'}</Link>}
+              {!character.library_revision && <button className="k-plot-details__save" type="button" aria-pressed={isSaved} onClick={save}
+                aria-label={isSaved ? (en ? 'Unsave' : '保存を解除') : guest ? (en ? 'Save in this browser' : 'このブラウザに保存する') : (en ? 'Save' : '保存する')}>
+                <Icon name="bookmark" size={17} />{isSaved ? (en ? 'Saved' : '保存済み') : (en ? 'Save' : '保存')}
+              </button>}
             </div>
             {recommendations.length > 0 && <section className="k-plot-section">
               <h2 className="k-plot-section__title">{en ? `If you like ${shortName}` : `${shortName}が気に入ったなら`}</h2>
               <div className="k-plot-recs">
                 {recommendations.map((c) => (
                   <Link key={c.id} to={`/characters/${encodeURIComponent(c.id)}`} className="k-plot-rec" onClick={() => setDetailsOpen(false)}>
-                    <span className="k-plot-rec__art">{c.portrait_url ? <RuntimeImage src={c.portrait_url} alt="" sizes="132px" loading="lazy" /> : <span className="k-char-card__initial">{c.display_name.trim().charAt(0)}</span>}</span>
+                    <span className="k-plot-rec__art"><CharacterArt id={c.id} name={c.display_name} src={c.portrait_url} sizes="132px" /></span>
                     <span className="k-plot-rec__name">{c.display_name}</span>
                   </Link>
                 ))}
@@ -372,12 +413,26 @@ export default function CharacterEntry({ opening }: { opening?: CharacterOpening
           </>}
           {detailsTab === 'profile' && <>
             {facts.length > 0 && <dl className="k-plot-facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+            {cast.length > 0 && <section className="k-plot-section k-plot-cast">
+              <h3 className="k-plot-section__title">{en ? 'Supporting characters' : '登場人物'}</h3>
+              <div className="k-plot-recs">
+                {cast.map((member) => <figure className="k-plot-rec" key={member.portrait_url}>
+                  <div className="k-plot-rec__art"><RuntimeImage src={member.portrait_url} alt="" loading="lazy" sizes="152px" /></div>
+                  <figcaption className="k-plot-rec__name">{member.display_name}</figcaption>
+                </figure>)}
+              </div>
+            </section>}
             {personality && <><h3 className="k-plot-section__title">{en ? 'Personality' : '性格'}</h3><p className="k-plot-text">{personality}</p></>}
             {speaking && <><h3 className="k-plot-section__title">{en ? 'Speaking style' : '話し方'}</h3><p className="k-plot-text">{speaking}</p></>}
-            {!facts.length && !personality && !speaking && <p className="k-plot-text">{en ? 'No profile yet.' : 'プロフィールはまだありません。'}</p>}
+            {!facts.length && !cast.length && !personality && !speaking && <p className="k-plot-text">{en ? 'No profile yet.' : 'プロフィールはまだありません。'}</p>}
           </>}
-          {detailsTab === 'worlds' && (worlds.length ? <div className="k-world-list">{worlds.map((w) => <Link key={w.id} to={`/discover?world=${encodeURIComponent(w.id)}`} className="k-world-row" onClick={() => setDetailsOpen(false)}><span className="k-world-row__text"><span className="k-world-row__name">{w.display_name}</span><span className="k-world-row__desc">{w.description}</span></span></Link>)}</div>
+          {detailsTab === 'worlds' && (worlds.length ? <div className="k-world-list">{worlds.map((w) => (
+            <Link key={w.id} to={`/discover?world=${encodeURIComponent(w.id)}#worlds`} onClick={() => setDetailsOpen(false)}>
+              <WorldCard id={w.id} displayName={w.display_name} description={w.description} />
+            </Link>
+          ))}</div>
             : <p className="k-plot-text">{en ? 'No worlds yet.' : 'ワールドはまだありません。'}</p>)}
+          </div>
         </div>
       </Dialog>
 
