@@ -62,6 +62,17 @@ export async function BrowsePage({ path, query }: { path: Extract<ScreenPath, '/
     const data = await anonymousRead<{ characters: { id: string; display_name: string }[] }>('/api/characters');
     entries = (data?.characters || []).map(item => ({ id: item.id, name: item.display_name }));
   }
+  if (path === '/discover') {
+    const preview = <div className="online-browse online-browse--discover">
+      <h1>{names[0]}</h1>
+      <div className="online-browse__field" aria-hidden="true" />
+      <ul className="online-browse__cards">
+        {entries.map(entry => <li key={entry.id}><a href={names[1] + encodeURIComponent(entry.id)}>{entry.name}</a></li>)}
+      </ul>
+      <p className="k-visually-hidden" role="status">{english ? 'Loading search…' : '検索を準備しています…'}</p>
+    </div>;
+    return <Screen path={path} preview={<main>{preview}</main>} pending={preview} />;
+  }
   return <Screen path={path} preview={<main className="online-character">
     <h1>{names[0]}</h1>
     <ul>{entries.map(entry => <li key={entry.id}><a href={names[1] + encodeURIComponent(entry.id)}>{entry.name}</a></li>)}</ul>

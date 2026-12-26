@@ -60,7 +60,13 @@ export function RuntimeDownload({ href, children, ...props }: AnchorHTMLAttribut
       setBusy(true); setError('');
       try {
         await runtimeDownload(href!, typeof props.download === 'string' ? props.download : undefined, en, abort.signal);
-      } catch (e) { if (!abort.signal.aborted) setError(e instanceof Error ? e.message : en ? 'Export failed.' : '書き出しに失敗しました。'); }
+      } catch (e) {
+        if (!abort.signal.aborted) {
+          setError(e instanceof DOMException && e.name === 'AbortError'
+            ? (en ? 'Export canceled.' : '書き出しを中止しました。')
+            : e instanceof Error ? e.message : en ? 'Export failed.' : '書き出しに失敗しました。');
+        }
+      }
       finally { flight.current = null; if (!abort.signal.aborted) setBusy(false); }
     }}>{busy ? en ? 'Downloading…' : '取得中…' : children}</a>{error && <span role="alert">{error}</span>}</>;
 }

@@ -86,7 +86,7 @@ export default function FirstChatTutorial({ step, cloud, device = false, languag
       <button type="button" className="k-first-chat-tutorial__skip" onClick={onSkip}>{en ? 'Skip' : 'スキップ'}</button>
     </div>
     <div aria-live="polite" aria-atomic="true">
-      <h2>{titles[step]}</h2>
+      <h2 key={step}>{titles[step]}</h2>
       {step === 0 && <p>{en ? 'Write it like “*takes the cup*” and it reads apart from your lines. This guide never fills in or sends a message.' : '「*カップを受け取る*」のように書くと、セリフと分けて伝わります。この案内は自動で入力・送信しません。'}</p>}
       {step === 1 && (device ? <>
         <p>{en ? 'Prepare a model in Settings, then select it in “Character & preset”. Generation runs in this browser on this device.' : '設定でモデルを準備し、「キャラ・プリセット」で選びます。生成はこのブラウザーの端末内で行います。'}</p>

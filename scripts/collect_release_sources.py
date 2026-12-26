@@ -207,6 +207,7 @@ FILES = (
     "scripts/remote_acceptance.py",
     "tests/e2e_runtime_privacy.py",
     "tests/fixtures/runtime-privacy.html",
+    "tests/e2e_browse_interactions.py",
     "tests/e2e_cloud_login.py",
     "tests/e2e_cloud_target_switch.py",
     "tests/test_cloud_stop_acceptance.py",

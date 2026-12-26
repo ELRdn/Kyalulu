@@ -43,14 +43,23 @@ def main():
     copy_runtime_licenses(ROOT, OUT)
     (OUT/'source').mkdir(exist_ok=True)
     archive = OUT/'source/kyalulu-mobile-source.zip'
+    artwork = archive.with_name('kyalulu-mobile-icons.zip')
     with tempfile.TemporaryDirectory(dir=OUT) as temporary:
         source = Path(temporary) / 'source'
         collect(source)
-        with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+        # Split at a directory boundary to stay under the Pages per-file limit.
+        # Extract both archives into the same root to restore the source tree.
+        with (zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as code,
+              zipfile.ZipFile(artwork, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as icons):
             for p in sorted(source.rglob('*')):
                 if p.is_file():
-                    z.write(p,p.relative_to(source).as_posix())
+                    relative = p.relative_to(source).as_posix()
+                    target = icons if relative.startswith('apps/web/public/icons/') else code
+                    target.write(p, relative)
+            code.writestr('MOBILE-SOURCE.txt', 'Extract kyalulu-mobile-icons.zip alongside this source before building.\n'
+                         'https://mobile.kyalulu.com/source/kyalulu-mobile-icons.zip\n')
     manifest = {'application':'Kyalulu Mobile','source_sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),
+                'icons_sha256':hashlib.sha256(artwork.read_bytes()).hexdigest(),
                 'wasm_sources':{'wllama':'3.8.1','llama.cpp':'46ca246de9bb1c35269722a6240d37d9dfd79cad','emscripten':'4.0.20'},
                 'models':[{k:m[k] for k in ['id','repo','revision','files']} for m in catalog],
                 'files':{}}

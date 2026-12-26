@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Metadata, Viewport } from 'next';
+import '../../web/src/index.css';
 import './online.css';
 import { initialLanguage } from './language';
 import { PairingBoundary } from './_runtime/PairingBoundary';

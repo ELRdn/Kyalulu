@@ -50,6 +50,7 @@ async def ui_check(browser, url, width):
     await page.get_by_role('button', name='テストの星との会話', exact=False).click()
     assert await page.locator('textarea').input_value() == '保存される下書き'
     assert await page.get_by_text('こんにちは！', exact=False).count()
+    await page.get_by_role('button', name='会話一覧', exact=True).click()
     await page.get_by_role('button', name='保存・設定', exact=True).click()
     print('UI: backup', width, flush=True)
     async with page.expect_download() as info:
@@ -72,6 +73,7 @@ async def ui_check(browser, url, width):
     await page.get_by_role('button', name='テストの星との会話', exact=False).click()
     assert await page.locator('textarea').input_value() == '保存される下書き'
     assert await page.get_by_role('heading', name='テストの星', exact=True).count()
+    await page.get_by_role('button', name='会話一覧', exact=True).click()
     await page.get_by_role('button', name='モデル', exact=True).click()
     print('UI: model rejection', width, flush=True)
     assert await page.locator('.m-grid .m-card').count() == 4
@@ -201,6 +203,7 @@ async def real_check(playwright, url, model_id, offline=False, prune=False, cpu=
         await page.wait_for_function("()=>document.body.innerText.includes('読み込み済み') || document.querySelector('.m-error')",timeout=600000)
         assert not await page.locator('.m-error').count(), await page.locator('.m-error').inner_text()
         print('Verified stop, model-switch disposal, and reload.', flush=True)
+    await page.get_by_role('button', name='会話一覧', exact=True).click()
     await page.get_by_role('button', name='保存・設定', exact=True).click()
     async with page.expect_download() as pending:
         await page.get_by_role('button', name='今回の実測をJSONで保存', exact=True).click()

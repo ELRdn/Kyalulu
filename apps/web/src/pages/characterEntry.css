@@ -3,8 +3,11 @@
    portrait → name and one line → the opening scene → "say something" + first lines.
    ============================================================ */
 .k-plot {
+  --plot-art-height: clamp(252px, min(85vw, 41svh), 372px);
   position: relative;
   width: 100%;
+  flex: none;
+  overflow-wrap: anywhere;
   max-width: 640px;
   margin: 0 auto;
   min-height: 100%;
@@ -16,15 +19,17 @@
 .k-plot-hero {
   position: absolute;
   inset: 0 0 auto;
-  height: 300px;
+  height: var(--plot-art-height);
   overflow: hidden;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   background: var(--bg-surface-soft);
 }
-.k-plot-hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.k-plot-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(14, 13, 18, 0.15) 0%, transparent 30%, rgba(14, 13, 18, 0.7) 62%, var(--bg-canvas) 100%); }
-.k-plot-hero.k-skeleton-card { position: relative; aspect-ratio: auto; border-radius: 0; }
+.k-plot-hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%; }
+.k-plot-hero .k-scene-art { object-position: 72% center; }
+.k-plot-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(14, 13, 18, .24), transparent 28%, transparent 43%, rgba(14, 13, 18, .85) 71%, var(--bg-canvas) 98%); }
+.k-plot-hero.k-skeleton-card { width: 100%; aspect-ratio: auto; border-radius: 0; }
 
 .k-plot-bar {
   position: absolute;
@@ -33,12 +38,24 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 12px 0;
+  padding: calc(12px + env(safe-area-inset-top)) 12px 0;
 }
 .k-plot-bar__space { flex: 1; }
+.k-plot-bar__notice {
+  position: absolute;
+  right: 14px;
+  top: calc(100% + 4px);
+  color: var(--text-primary);
+  background: #1b1922;
+  border-radius: 12px;
+  font-size: 13px;
+  padding: 10px 14px;
+  pointer-events: none;
+}
 .k-plot-bar__btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
+  transition: background-color .14s, color .14s;
   border-radius: 50%;
   border: none;
   display: grid;
@@ -58,13 +75,14 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 150px 20px 0;
+  min-width: 0;
+  padding: calc(var(--plot-art-height) - 90px) 18px 0;
 }
 .k-plot-head { display: grid; gap: 4px; }
-.k-plot-title { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.5; color: var(--text-primary); }
+.k-plot-title { margin: 0; min-width: 0; font-size: 24px; font-weight: 700; line-height: 1.5; color: var(--text-primary); }
 .k-plot-tagline { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
 .k-plot-hashtags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 12px; }
-.k-plot-hashtags a { color: var(--text-muted); text-decoration: none; }
+.k-plot-hashtags a { display: inline-flex; align-items: center; min-height: 32px; color: var(--text-secondary); text-decoration: none; }
 .k-plot-hashtags a:hover { color: var(--accent-primary); }
 .k-plot-profile-link { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin-left: 4px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 700; color: var(--accent-primary); cursor: pointer; }
 
@@ -75,30 +93,152 @@
 
 .k-plot-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .k-plot-tabs::-webkit-scrollbar { display: none; }
-.k-plot-tabs button { flex-shrink: 0; min-height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.k-plot-tabs button { flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .k-plot-tabs button.is-active { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--text-on-accent); }
 
-.k-scene-preview { display: grid; gap: 14px; }
+.k-scene-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 
-/* The first message box, then the author's first lines. */
-.k-plot-cta { position: sticky; bottom: 0; z-index: 4; margin: auto -20px 0; padding-top: 12px; background: var(--bg-canvas); }
-.k-plot-composer { display: flex; align-items: center; gap: 8px; padding: 0 12px 12px; }
-.k-plot-composer input { flex: 1; min-width: 0; height: 40px; padding: 0 16px; border-radius: 20px; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 14px; }
-.k-plot-composer input:focus { outline: none; border-color: var(--accent-primary); }
-.k-plot-cta__main { width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--accent-fill); color: #fff; cursor: pointer; }
-.k-plot-cta__main:disabled { opacity: 0.5; cursor: not-allowed; }
-.k-plot-replies { display: grid; gap: 8px; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; border-top: 1px solid var(--border-subtle); background: var(--bg-surface); }
-.k-plot-replies__head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; color: var(--text-secondary); }
-.k-plot-replies__close { width: 32px; height: 32px; margin: -6px -6px -6px 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--text-muted); cursor: pointer; }
-.k-plot-replies .k-starter { width: 100%; min-height: 48px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--bg-surface-soft); color: var(--text-primary); font: inherit; font-size: 15px; font-weight: 500; text-align: left; cursor: pointer; transform: none; }
-.k-plot-replies .k-starter:hover { background: var(--bg-hover); color: var(--text-primary); transform: none; }
-.k-plot-replies__note { margin: 4px 0 0; font-size: 12px; color: var(--text-muted); }
+/* Keep the composer at the thumb edge. On compact screens replies scroll separately. */
+.k-plot-cta {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  margin: auto -18px 0;
+  padding: 0 14px max(12px, env(safe-area-inset-bottom));
+  background: var(--bg-canvas);
+  border-top: 1px solid var(--border-subtle);
+}
+.k-plot-composer { display: flex; align-items: center; gap: 8px; padding-top: 12px; }
+.k-plot-composer input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+.k-plot-composer input:focus { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.k-plot-cta__main, .k-plot-replies__open, .k-plot-replies__close {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+.k-plot-replies__open { background: var(--bg-surface); color: var(--accent-primary); }
+.k-plot-replies__close { margin-right: -8px; }
+.k-plot-cta__main { background: var(--accent-primary); color: #21142f; }
+.k-plot-cta__main:disabled, .k-plot-replies .k-starter:disabled { opacity: .5; cursor: wait; }
+.k-plot-replies__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.k-plot-replies__choices {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  margin-inline: -14px;
+  padding-inline: 14px;
+  scroll-padding-inline: 14px;
+  scroll-snap-type: x proximity;
+}
+.k-plot-replies__choices::-webkit-scrollbar { display: none; }
+.k-plot-replies .k-starter {
+  min-height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  scroll-snap-align: start;
+  max-width: 90%;
+  padding: 9px 14px;
+  border: 1px solid #4a3c62;
+  border-radius: 14px;
+  background: #241f31;
+  color: #e5d9ff;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color .15s, border-color .15s;
+}
+.k-plot-replies .k-starter:focus-visible { outline-offset: -3px; }
+.k-plot-replies .k-starter svg { flex: none; color: var(--accent-primary); transform: rotate(45deg); }
+@media (hover: hover) {
+  .k-plot-replies .k-starter:hover { background: #34294c; border-color: var(--accent-primary); }
+  .k-plot-replies__close:hover, .k-plot-replies__open:hover { background: var(--bg-hover); }
+  .k-plot-cta__main:hover { background: #d4c3ff; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .k-plot-bar__btn.is-on svg { animation: k-bookmark-set .24s var(--ease-kyalulu); }
+  .k-plot-replies { animation: k-replies-in .18s var(--ease-kyalulu); }
+  .k-plot:not([aria-busy]) .k-scene-preview { animation: k-preview-in .26s var(--ease-kyalulu); }
+  @keyframes k-bookmark-set { 0% { transform: scale(.75); } 55% { transform: scale(1.18); } }
+  @keyframes k-replies-in { from { opacity: .5; transform: translateY(8px); } }
+  @keyframes k-preview-in { from { opacity: .6; transform: translateX(-8px); } }
+}
 
 /* Details (bottom sheet on phones, a 560px dialog on PC) */
-.k-plot-details { display: grid; gap: 14px; }
-.k-plot-details__tabs { display: grid; grid-template-columns: repeat(3, 1fr); }
+/* Keep tabs and Close in the same place even when the next panel is short. */
+.k-dialog:has(> .k-plot-details) { height: min(520px, 88dvh); }
+.k-plot-details { position: relative; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-height: 0; gap: 14px; }
+.k-plot-details__content {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block: 4px;
+  margin-block: -4px;
+}
+.k-plot-details__content :is(a, button):focus-visible { outline-offset: -3px; }
+.k-plot-details__content .k-world-list a { color: inherit; text-decoration: none; }
+.k-plot-details__content .k-world-row { background: var(--bg-surface-soft); }
+.k-plot-details__content .k-world-row__desc { white-space: normal; line-height: 1.6; }
+@media (prefers-reduced-motion: no-preference) {
+  .k-plot-details__content { animation: k-detail-tab .17s var(--ease-kyalulu); }
+  @keyframes k-detail-tab { from { opacity: .5; transform: translateY(4px); } }
+}
+.k-plot-details__save {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  border: none;
+  border-radius: 22px;
+  padding: 0 10px;
+  color: var(--accent-primary);
+  background: var(--bg-surface);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.k-plot-details__save[aria-pressed="true"] svg { fill: currentColor; }
+.k-plot-details__tabs { margin-right: 40px; display: grid; grid-template-columns: auto auto auto; }
 .k-plot-creator .k-avatar { width: 36px; height: 36px; }
-.k-plot-details__tabs button { min-height: 44px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; }
+.k-plot-details__tabs button { min-height: 44px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
 .k-plot-details__tabs button.is-active { color: var(--text-primary); font-weight: 700; border-bottom-color: var(--accent-primary); }
 .k-plot-section { display: grid; gap: 10px; }
 .k-plot-section__title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); }
@@ -114,7 +254,8 @@
 .k-plot-facts dd { margin: 0; color: var(--text-primary); font-weight: 700; }
 .k-plot-recs { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; }
 .k-plot-recs::-webkit-scrollbar { display: none; }
-.k-plot-rec { flex: 0 0 110px; display: grid; gap: 4px; color: var(--text-primary); text-decoration: none; font-size: 13px; font-weight: 700; }
+.k-plot-rec { flex: 0 0 110px; min-width: 0; display: grid; align-content: start; gap: 4px; color: var(--text-primary); text-decoration: none; font-size: 13px; font-weight: 700; }
+.k-plot-rec__name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .k-plot-rec__art { aspect-ratio: 110 / 138; border-radius: 12px; overflow: hidden; display: grid; place-items: center; background: var(--bg-surface-soft); }
 .k-plot-rec__art img { width: 100%; height: 100%; object-fit: cover; }
 .k-plot-cast .k-plot-recs { flex-wrap: wrap; }
@@ -128,69 +269,155 @@
 .k-text-link:hover { color: var(--accent-primary); }
 .k-inline-error { font-size: 13px; color: var(--danger); background: var(--danger-bg); border: 1px solid var(--danger-border); border-radius: 10px; padding: 8px 12px; }
 
-/* PC: the portrait on the left, the preview on the right (P2). */
-@media (min-width: 1200px) {
-  .k-plot { max-width: 1160px; display: grid; grid-template-columns: 440px minmax(0, 640px); grid-template-rows: auto 1fr; column-gap: 40px; align-content: start; padding: 8px 20px 40px; }
-  .k-plot-hero { position: sticky; top: 8px; grid-column: 1; grid-row: 1 / span 2; height: 660px; border-radius: 24px; }
-  .k-plot-hero::after { display: none; }
-  .k-plot-bar { position: static; grid-column: 2; grid-row: 1; padding: 0; justify-content: flex-end; margin-bottom: -44px; z-index: 3; }
-  .k-plot-bar__back { display: none; }
-  .k-plot-bar__space { display: none; }
-  .k-plot-bar__btn { width: 40px; height: 40px; background: var(--bg-surface); border: 1px solid var(--border-subtle); }
-  .k-plot-body { grid-column: 2; grid-row: 1 / span 2; padding: 0; gap: 20px; }
-  .k-plot-head { padding-right: 100px; }
-  .k-plot-title { font-size: 30px; line-height: 45px; }
-  .k-plot-tagline { font-size: 16px; font-weight: 400; line-height: 24px; }
-  .k-plot-profile-link { font-size: 13px; min-height: 20px; margin-left: 12px; }
-  .k-plot-cta { position: static; margin: 16px 0 0; padding: 0; background: none; display: grid; gap: 16px; }
-  .k-plot-composer { padding: 0; }
-  .k-plot-composer input { height: 52px; padding: 0 20px; border-radius: 26px; font-size: 15px; }
-  .k-plot-composer { position: relative; }
-  .k-plot-composer .k-plot-cta__main { position: absolute; right: 6px; }
-  .k-plot-replies { border-radius: 20px; border: 0; padding: 14px 16px; }
-  .k-plot-body { gap: 16px; }
-  .k-plot-cta { margin-top: 0; }
-  .k-plot-hashtags { margin-top: 12px; }
-  .k-plot-composer input { font-weight: 400; }
-  .k-plot-replies .k-starter { min-height: 47px; }
-  .k-plot-replies__note { font-weight: 400; }
-}
-
-/* 03: Penpot values on phones */
-@media (max-width: 767px) {
+@media (max-width: 959px) {
+  .k-plot-body { gap: 12px; }
   .k-plot-tagline { font-weight: 400; }
-  .k-plot-hashtags { height: 18px; flex-wrap: nowrap; white-space: nowrap; }
-  .k-plot-profile-link { position: relative; min-height: 18px; margin-left: 8px; }
-  .k-plot-profile-link::before { content: ''; position: absolute; inset: -8px -4px; }
-  .k-scene-preview { gap: 10px; margin-top: -6px; }
-  .k-scene-preview .k-msg { width: 310px; max-width: 100%; }
-  .k-plot-cta { padding-top: 0; }
-  .k-plot-composer { height: 60px; padding: 10px 12px; }
-  .k-plot-replies { padding-top: 14px; }
-  .k-plot-replies .k-starter { min-height: 45px; }
-  .k-plot-replies__note { margin: 2px 0 0 2px; font-weight: 400; }
+  .k-plot-hashtags { margin-top: 0; }
+  .k-plot-hashtags a, .k-plot-profile-link { min-height: 38px; }
+  .k-scene-preview { gap: 10px; }
+  .k-scene-preview .k-msg { max-width: 100%; }
+  .k-plot-replies__choices { max-height: 136px; }
 }
-
-/* 03, 18, 40: Penpot values on phones */
 @media (max-width: 767px) {
-  .k-plot-hashtags { gap: 4px 5px; }
-  .k-plot-profile-link { margin-left: 11px; }
-  .k-plot-replies { padding-bottom: max(26px, env(safe-area-inset-bottom)); }
-  .k-plot-composer input { padding-inline: 14px; font-weight: 400; }
-  .k-plot-details__tabs button { min-height: 35px; font-size: 14px; }
-  .k-plot-section__title { font-size: 14px; }
-  .k-plot-creator__name { font-size: 14px; }
-  .k-plot-rec__name { font-size: 12px; }
-}
-.k-shell--immersive:has(.k-notfound) .k-shell__bottomnav { display: block; }
-@media (min-width: 768px) { .k-shell--immersive:has(.k-notfound) .k-shell__bottomnav { display: none; } }
-
-/* P22: same sheet values as 18 */
-@media (min-width: 768px) {
-  .k-plot-details__tabs button { min-height: 35px; font-size: 14px; }
   .k-plot-section__title, .k-plot-creator__name { font-size: 14px; }
   .k-plot-rec__name { font-size: 12px; }
+  .k-shell--immersive:has(.k-notfound) .k-shell__bottomnav { display: block; }
+}
+@media (max-height: 580px) and (max-width: 959px) {
+  .k-plot { --plot-art-height: 220px; }
+  .k-plot-cta:has(input:focus) .k-plot-replies { display: none; }
+}
+@media (max-width: 619px) and (max-height: 420px) {
+  .k-plot-cta:not(:focus-within) { position: static; }
+}
+@media (max-width: 619px) and (min-height: 421px) and (max-height: 620px) {
+  .k-plot { --plot-art-height: clamp(164px, 33svh, 204px); }
+  .k-plot-body { gap: 8px; }
+  .k-plot-head { gap: 2px; }
+  .k-plot-title { font-size: 21px; }
+  .k-plot-tagline { font-size: 13px; }
+  .k-scene-preview { gap: 6px; }
+}
+/* With a software keyboard open, leave the first reply visible above the input. */
+@media (max-width: 619px) and (max-height: 520px) {
+  .k-plot:has(.k-plot-composer input:focus) {
+    .k-plot-hero {
+      top: calc(12px + env(safe-area-inset-top));
+      left: 64px;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+    }
+    .k-plot-hero::after, .k-plot-head > :not(h1) { display: none; }
+    .k-plot-body { padding-top: env(safe-area-inset-top); gap: 8px; }
+    .k-plot-head { display: block; margin-inline: 98px; }
+    .k-plot-title { font-size: 16px; line-height: 68px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+}
+/* On short landscape screens the conversation fits beside the portrait. */
+@media (min-width: 620px) and (max-width: 959px) and (max-height: 520px) {
+  .k-shell__column:has(.k-plot) .k-shell__header { display: none; }
+  .k-plot {
+    --cover-width: clamp(184px, 33%, 300px);
+    max-width: none;
+    height: 100dvh;
+    min-height: 0;
+    max-height: 100dvh;
+    display: grid;
+    grid-template-columns: var(--cover-width) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .k-plot-hero {
+    position: relative;
+    grid-area: 1 / 1;
+    height: 100%;
+  }
+  .k-plot-bar { width: var(--cover-width); gap: 4px; padding: calc(8px + env(safe-area-inset-top)) 8px 0; }
+  .k-plot-hero::after { background: linear-gradient(transparent 30%, rgb(14 13 18 / 80%) 66%, var(--bg-canvas)); }
+  .k-plot-body {
+    grid-area: 1 / 2;
+    position: static;
+    gap: 12px;
+    padding: max(12px, env(safe-area-inset-top)) 18px 0;
+    overflow-y: auto;
+  }
+  .k-plot-head {
+    position: absolute;
+    left: 0;
+    bottom: max(6px, env(safe-area-inset-bottom));
+    width: var(--cover-width);
+    max-height: calc(100% - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    padding-inline: 14px;
+  }
+  .k-plot-title { font-size: 20px; }
+  .k-plot-tagline { font-size: 13px; }
+  /* The tags remain available from the profile sheet. */
+  .k-plot-hashtags a { display: none; }
+  .k-plot-profile-link { margin: 0; font-size: 14px; min-height: 44px; }
+}
+@media (max-width: 959px) and (max-height: 620px) {
+  .k-plot-cta { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .k-plot-replies { display: flex; align-items: center; gap: 4px; padding-top: 10px; }
+  .k-plot-replies__head { order: 1; margin-left: auto; }
+  .k-plot-replies__head span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .k-plot-replies__choices { margin: 0; padding: 0; flex: 1; max-height: min(120px, 30dvh); }
+  .k-plot-composer { padding-top: 8px; }
+}
+/* Android's landscape keyboard can leave as little as 70 CSS pixels. */
+@media (min-width: 620px) and (max-width: 959px) and (max-height: 180px) {
+  .k-shell:has(.k-plot-composer:focus-within) .k-shell__sidebar { display: none; }
+  .k-plot:has(.k-plot-composer:focus-within) {
+    --cover-width: clamp(180px, 28%, 248px);
+    .k-plot-hero { place-self: center start; width: 40px; height: 40px; margin-left: 52px; border-radius: 50%; }
+    .k-plot-hero::after, .k-plot-bar > :not(.k-plot-bar__back), .k-plot-head > :not(h1) { display: none; }
+    .k-plot-bar { height: 100%; width: 52px; padding: 0 4px; }
+    .k-plot-head { inset: 0 auto 0 0; max-height: none; align-items: center; padding: 0 0 0 102px; pointer-events: none; }
+    .k-plot-title { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .k-plot-body { padding-top: 0; }
+    .k-plot-cta { display: flex; align-items: center; gap: 12px; min-height: min(100%, 76px); padding-block: 4px; }
+    .k-plot-composer { min-width: 0; flex: 1; padding: 0; }
+    .k-plot-cta p { max-width: 40%; margin: 0; }
+    .k-plot-cta [role=status]:empty, .k-plot-replies { display: none; }
+  }
 }
 @media (min-width: 768px) {
   .k-dialog:has(> .k-plot-details) { padding: 20px; }
+}
+
+/* Side by side when both the book cover and the conversation fit. */
+@media (min-width: 960px) {
+  .k-plot {
+    max-width: 1224px;
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-rows: auto 1fr;
+    gap: 0 clamp(24px, 3vw, 48px);
+    align-content: start;
+    padding: 8px 32px 40px;
+  }
+  .k-plot-hero {
+    position: sticky;
+    top: 8px;
+    grid-area: 1 / 1 / 3;
+    height: clamp(370px, calc(100dvh - 120px), 670px);
+    max-height: 65vw;
+    border-radius: 22px;
+  }
+  .k-plot-hero::after { display: none; }
+  .k-plot-bar { grid-area: 1 / 1 / 2 / 2; top: 0; z-index: 3; padding: 14px; }
+  .k-plot-body { grid-area: 1 / 2 / 3; padding: 8px 0 0; gap: 20px; }
+  .k-plot-title { font-size: 32px; line-height: 1.4; }
+  .k-plot-tagline { font-size: 16px; font-weight: 400; line-height: 1.65; }
+  .k-plot-profile-link { font-size: 14px; margin-left: auto; }
+  .k-plot-hashtags { gap: 6px 12px; font-size: 13px; }
+  /* The input stays still when typing dismisses the suggested lines. */
+  .k-plot-cta { position: static; display: flex; flex-direction: column; reading-flow: flex-visual; margin: 8px 0 0; padding: 4px 0 0; }
+  .k-plot-replies { order: 1; margin-top: 6px; }
+  .k-plot-replies__close { margin-right: 0; }
+  .k-plot-replies__choices { margin: 0; padding: 0; flex-wrap: wrap; }
+  .k-plot-replies .k-starter { max-width: 100%; font-size: 15px; }
+  .k-plot-composer { order: -1; padding-top: 16px; }
+  .k-plot-composer input { height: 52px; padding-inline: 20px; }
+  .k-plot-cta__main { width: 50px; height: 50px; }
 }

@@ -2,6 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import Icon from '../../../../web/src/components/ui/Icon';
+import { replaceCharacterPage } from '../../../../web/src/lib/browseReturn';
 import { characterSessionOptions, prepareCharacterHandoff, readCharacterDraft, readPendingStart, saveCharacterDraft, type CharacterOpening } from '../../../../web/src/lib/characterHandoff';
 import { stageChatFirstSend } from '../../../../web/src/lib/chatFirstSend';
 import { cloudConnectionScope } from '../../../../web/src/lib/cloudMode';
@@ -10,6 +12,7 @@ import type { SessionSettings } from '../../../../web/src/lib/api';
 import { prepareSessionSettings, saveSessionOpening, newSessionId, readDefaultPersona, type SessionRequest } from '../../../../web/src/lib/sessionSetup';
 import { preloadChatRoute } from '../../_runtime/chatRouteModules';
 import { beginOpening, OPENING_CREDIT_LIMIT } from '../../_runtime/cloudOpening';
+import { useEncounterEnglish } from './EncounterCover';
 
 type StartAttempt = { owner: string; session: string; prepared: boolean; atomicOpening: boolean;
   settings?: SessionSettings; historyRevision?: string; nextOpening?: boolean };
@@ -38,14 +41,17 @@ function standardModel(owner: string) {
   } catch { return false; }
 }
 
-export default function CharacterComposer({ character, opening, initialLanguage, runtimeScripts }: {
-  character: string; opening?: CharacterOpening; initialLanguage: 'ja' | 'en'; runtimeScripts: string[];
+export default function CharacterComposer({ character, opening, replies = [], runtimeScripts }: {
+  character: string; opening?: CharacterOpening; replies?: string[]; runtimeScripts: string[];
 }) {
   const router = useRouter();
   const [access, setAccess] = useState<Awaited<ReturnType<typeof currentAccess>>>(null);
+  const [accessUnavailable, setAccessUnavailable] = useState(false);
   const owner = access?.owner ?? null;
   const [draft, setDraft] = useState('');
-  const [en, setEnglish] = useState(initialLanguage === 'en');
+  const [showReplies, setShowReplies] = useState(true);
+  const input = useRef<HTMLInputElement>(null);
+  const en = useEncounterEnglish();
   const [phase, setPhase] = useState<'preparing' | 'opening' | null>(null);
   const busy = phase !== null;
   const [error, setError] = useState<'draft' | 'start' | null>(null);
@@ -60,23 +66,25 @@ export default function CharacterComposer({ character, opening, initialLanguage,
       submitting.current = false;
       setPhase(null);
       setAccess(null);
+      setAccessUnavailable(false);
       setDraft('');
       try {
         if (selectedExecutionTarget('cloud') !== 'cloud') {
-          location.replace(fullProfile);
+          replaceCharacterPage(fullProfile);
           return;
         }
-        const prefs = JSON.parse(localStorage.getItem('kyalulu-app-preferences-v1') || '{}');
-        setEnglish((prefs?.language || navigator.language).startsWith('en'));
         const next = await currentAccess();
-        if (epoch !== revision.current || !next) return;
+        if (epoch !== revision.current) return;
+        if (!next) { setAccessUnavailable(true); return; }
         if (next.owner !== 'guest' && readPendingStart()?.character === character) {
-          location.replace(fullProfile);
+          replaceCharacterPage(fullProfile);
           return;
         }
         setDraft(readCharacterDraft(character, next.owner));
         setAccess(next);
-      } catch { /* Full-document navigation remains available without storage or Cloud. */ }
+      } catch {
+        if (epoch === revision.current) setAccessUnavailable(true);
+      }
     }
     const onVisibility = () => { if (!document.hidden) void refresh(); };
     void refresh();
@@ -109,14 +117,20 @@ export default function CharacterComposer({ character, opening, initialLanguage,
   const oneShotAvailable = canPrepare && access.oneShot && access.openingDelivery && !!opening?.intro?.trim() &&
     !readDefaultPersona(owner!) && standardModel(owner!);
 
-  async function start() {
+  function editDraft(value: string) {
+    if (!owner || busy) return;
+    setDraft(value);
+    try { saveCharacterDraft(character, owner, value); } catch { setError('draft'); }
+  }
+
+  async function start(firstLine = draft) {
     if (!access || !owner || submitting.current) return;
     submitting.current = true;
     const epoch = revision.current;
     setPhase('preparing');
     setError(null);
     const current = () => revision.current === epoch && selectedExecutionTarget('cloud') === 'cloud';
-    const text = draft.trim();
+    const text = firstLine.trim();
     const openingOptions = opening?.id === character ? characterSessionOptions(opening) : null;
     // The atomic write authenticates the exact owner. The proxy reports current
     // route delivery on its response, so supported starts can skip a separate GET.
@@ -124,22 +138,27 @@ export default function CharacterComposer({ character, opening, initialLanguage,
       access.nextBrowse && access.nextChats && !!openingOptions?.intro.trim() && !!text;
     let accessLost = false;
     try {
-      if (oneShotAvailable && text && current()) {
+      // Unlike the split path, a direct start creates a local recovery record before
+      // navigation. Check the current account first so an expired login stays here.
+      const direct = oneShotAvailable && !!text;
+      const confirmed = verifyOnOpening && !direct ? access : await currentAccess();
+      if (revision.current !== epoch) return;
+      if (confirmed?.owner !== owner || !current() ||
+          (direct && !(confirmed.oneShot && confirmed.openingDelivery && confirmed.nextBrowse && confirmed.nextChats))) {
+        setAccess(null);
+        setAccessUnavailable(true);
+        setDraft('');
+        setPhase(null);
+        submitting.current = false;
+        return;
+      }
+      if (direct) {
         const session = newSessionId();
         beginOpening({ owner, sessionId: session, characterId: character }, text);
         try { saveCharacterDraft(character, owner, ''); } catch { /* The sent draft is already durable. */ }
         setPhase('opening');
         preloadChatRoute();
         router.push('/chats/' + encodeURIComponent(session));
-        return;
-      }
-      const confirmed = verifyOnOpening ? access : await currentAccess();
-      if (revision.current !== epoch) return;
-      if (confirmed?.owner !== owner || !current()) {
-        setAccess(null);
-        setDraft('');
-        setPhase(null);
-        submitting.current = false;
         return;
       }
       if (owner !== 'guest' && confirmed.nextBrowse && confirmed.nextChats && openingOptions && text) {
@@ -194,12 +213,16 @@ export default function CharacterComposer({ character, opening, initialLanguage,
       setPhase('opening');
       // The full browse group delivers the handoff URL through this same Next route.
       // The character-only switch delivers that URL to the predecessor for sign-in.
-      if (owner !== 'guest' && confirmed.nextBrowse) router.push(handoff);
+      // From a list, Back should return to its results. A direct visitor can
+      // still back out of sign-in to the public character and its draft.
+      if (owner === 'guest' && history.state?.fromKyaluluList) replaceCharacterPage(handoff);
+      else if (owner !== 'guest' && confirmed.nextBrowse) router.push(handoff);
       else location.assign(handoff);
     } catch {
       if (revision.current !== epoch) return;
       if (accessLost) {
         setAccess(null);
+        setAccessUnavailable(true);
         setDraft('');
       } else setError('start');
       submitting.current = false;
@@ -207,23 +230,40 @@ export default function CharacterComposer({ character, opening, initialLanguage,
     }
   }
 
-  return <section lang={en ? 'en' : 'ja'}>
-    {owner && <form aria-busy={busy} onSubmit={event => { event.preventDefault(); void start(); }}>
-      <label>{en ? 'First message' : '最初のメッセージ'}
-        <input aria-label={en ? 'First message' : '最初のメッセージ'} value={draft} disabled={busy} onChange={event => {
-          const value = event.target.value;
-          setDraft(value);
-          try { saveCharacterDraft(character, owner, value); } catch { setError('draft'); }
-        }} />
-      </label>
-      <button type="submit" disabled={busy}>{en ? 'Start conversation' : '会話をはじめる'}</button>
-    </form>}
+  if (accessUnavailable) return <section className="k-plot-cta online-encounter__retry" lang={en ? 'en' : 'ja'}>
+    <p role="alert">{en ? 'Check your connection and sign-in before starting.' : '接続先とログイン状態を確認してから、もう一度お試しください。'}</p>
+    <button type="button" onClick={() => location.reload()}>{en ? 'Reload' : '再読み込み'}</button>
+  </section>;
+  return <section className="k-plot-cta" lang={en ? 'en' : 'ja'}>
+    {replies.length > 0 && showReplies && !draft && <div className="k-plot-replies" role="group" aria-labelledby="opening-label">
+      <div className="k-plot-replies__head">
+        <span id="opening-label">{en ? 'Pick a first line' : '最初の一言を選ぶ'}</span>
+        <button type="button" className="k-plot-replies__close" aria-label={en ? 'Hide suggestions' : '候補を閉じる'}
+          onClick={() => setShowReplies(false)}><Icon name="close" size={18} /></button>
+      </div>
+      <div className="k-plot-replies__choices">
+        {replies.map((reply, index) => <button key={index} type="button" className="k-starter" disabled={!owner || busy}
+          onClick={() => {
+            // A signed-in pick fills the composer. Only an explicit submit can spend credits.
+            if (owner === 'guest') void start(reply);
+            else { editDraft(reply); input.current?.focus(); }
+          }}><span>{reply}</span><Icon name="arrowUp" size={16} /></button>)}
+      </div>
+    </div>}
+    <form className="k-plot-composer" aria-busy={busy} onSubmit={event => { event.preventDefault(); void start(); }}>
+      {replies.length > 0 && !showReplies && !draft && <button type="button" className="k-plot-replies__open"
+        onClick={() => setShowReplies(true)} aria-label={en ? 'Show suggestions' : '候補を表示'}><Icon name="chat" size={21} /></button>}
+      <input ref={input} aria-label={en ? 'First message' : '最初のメッセージ'} value={draft} disabled={!owner || busy}
+        placeholder={en ? 'Message' : 'メッセージ'} onChange={event => editDraft(event.target.value)} />
+      <button type="submit" className="k-plot-cta__main" disabled={!owner || busy} aria-label={en ? 'Start conversation' : '会話をはじめる'}>
+        <Icon name="arrowUp" size={20} strokeWidth={2.2} />
+      </button>
+    </form>
     {oneShotAvailable && <p>{en ? `Up to ${OPENING_CREDIT_LIMIT} credits for a saved reply.`
       : `返信が保存された場合、最大${OPENING_CREDIT_LIMIT}クレジットを消費します。`}</p>}
     <div role="status">{phase === 'preparing' ? (en ? 'Preparing conversation…' : '会話を準備中…')
       : phase === 'opening' ? (en ? 'Opening conversation…' : '会話を開いています…') : null}</div>
     {error === 'draft' && <p role="alert">{en ? 'Your browser could not save this draft.' : 'ブラウザに下書きを保存できませんでした。'}</p>}
     {error === 'start' && <p role="alert">{en ? 'Could not start the conversation. Try again.' : '会話を開始できませんでした。もう一度お試しください。'}</p>}
-    <a href={fullProfile}>{en ? 'Open full character profile' : 'キャラの詳細を開く'}</a>
   </section>;
 }

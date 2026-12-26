@@ -107,10 +107,10 @@ export default function CloudLogin({ returnTo = '/', characterName, firstLine, o
       </div>
     </div>}
     {privateTest&&<p>{en?'This test is available only to invited accounts. Subscriptions and top-ups are unavailable.':'招待したアカウントのみ利用できるテスト版です。サブスクや追加購入はありません。'}</p>}
-    {loading?<p role="status">{en?'Checking sign-in availability…':'ログインの状態を確認しています…'}</p>:!ready&&<p role="status">{en?'Sign-in is not available in this environment yet.':'この環境のログインは準備中です。'}</p>}
+    {loading?<p role="status">{en?'Checking sign-in availability…':'ログインの状態を確認しています…'}</p>:!ready&&!failed&&<p role="status">{en?'Sign-in is not available in this environment yet.':'この環境のログインは準備中です。'}</p>}
     {failed?<div className="k-cloud-login__failed" role="alert">
       <img src={`${import.meta.env.BASE_URL}mascot/v2/face-smile.webp`} alt="" width={120} height={120} />
-      <p className="k-cloud-login__failed-title">{en?"We couldn't sign you in. You can choose another way, too.":'ログインできなかったみたい…別の方法も選べるよ'}</p>
+      <p id="k-login-title" className="k-cloud-login__failed-title">{en?"We couldn't sign you in. You can choose another way, too.":'ログインできなかったみたい…別の方法も選べるよ'}</p>
       <p>{friendlyMessage(detail,language)}</p>
       <Button onClick={()=>{if(lastMethod.current&&!disabled)void login(lastMethod.current.provider);else{setMessage(null);setRetry(value=>value+1);}}}>{en?'Try again':'もう一度'}</Button>
       <Button variant="secondary" onClick={()=>{lastMethod.current=null;setMessage(null);}}>{en?'Choose another way':'別の方法を選ぶ'}</Button>
@@ -145,6 +145,6 @@ export default function CloudLogin({ returnTo = '/', characterName, firstLine, o
     {!onClose&&!failed&&<label className="k-cloud-login__language">{en?'Language':'表示言語'}<select aria-label={en?'Language':'表示言語'} value={language} onChange={e=>savePreferences({...preferences(),language:e.target.value as 'ja'|'en'})}><option value="ja">日本語</option><option value="en">English</option></select></label>}
   </div>;
   return onClose
-    ? <Dialog open onClose={onClose} labelledBy="k-login-title" overlayClassName="k-dialog-overlay k-cloud-login k-cloud-login--sheet" contentClassName="k-cloud-login__sheet" sheet>{body}</Dialog>
+    ? <Dialog open onClose={onClose} labelledBy="k-login-title" dismissLabel={en?'Close':'閉じる'} overlayClassName="k-dialog-overlay k-cloud-login k-cloud-login--sheet" contentClassName="k-cloud-login__sheet" sheet>{body}</Dialog>
     : <main className="k-connect-screen k-cloud-login" lang={language}>{body}</main>;
 }

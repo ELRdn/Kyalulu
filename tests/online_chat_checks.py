@@ -6,6 +6,64 @@ from playwright.async_api import expect
 
 
 CHUNK_RETRY_DRAFT = "fixture draft retained after script failure"
+DIRECT_FIRST_LINE = "fixture direct first line"
+
+
+async def use_separate_quotes(page):
+    """Simulate a model without the fast-send ceiling for the quote and consent checks."""
+    async def models(route):
+        response = await route.fetch()
+        assert response.ok
+        payload = await response.json()
+        standard = next(model for model in payload["models"] if model["id"] == "cloud-standard")
+        assert standard.pop("one_shot_max_credits") > 0
+        await route.fulfill(response=response, json=payload)
+
+    await page.route("**/api/models?*", models)
+
+
+async def use_separate_opening(page):
+    """Exercise the fallback protocol on a server that advertises separate session setup."""
+    async def status(route):
+        response = await route.fetch()
+        payload = await response.json()
+        assert payload["atomic_chat_opening"] is True
+        await route.fulfill(response=response, json={**payload, "one_shot_chat": False})
+
+    await page.route("**/api/mobile/status", status)
+    await use_separate_quotes(page)
+
+
+async def check_direct_entry(browser, origin, entry, cookies):
+    """Default Next path. Picking a suggested line never spends credits on its own."""
+    context = await browser.new_context(locale="ja-JP", viewport={"width": 390, "height": 844},
+                                        is_mobile=True, has_touch=True, service_workers="block")
+    try:
+        await context.add_cookies(cookies)
+        page = await context.new_page()
+        calls = []
+        page.on("request", lambda r: calls.append(urlsplit(r.url).path) if r.method in ("POST", "PUT") else None)
+        await page.goto(origin + entry)
+        field = page.get_by_role("textbox", name="最初のメッセージ")
+        choice = page.locator(".k-plot-replies .k-starter").first
+        await expect(choice).to_be_enabled()
+        text = await choice.inner_text()
+        await choice.tap()
+        await expect(field).to_have_value(text)
+        assert not calls
+        await field.fill(DIRECT_FIRST_LINE)
+        await page.get_by_role("button", name="会話をはじめる").tap()
+        await page.wait_for_url("**/chats/chat_*")
+        await expect(page.locator(".k-chat-main .k-composer textarea")).to_be_editable(timeout=15000)
+        for turn in (DIRECT_FIRST_LINE, "hello"):
+            await expect(page.locator(".k-chat-messages").get_by_text(turn, exact=True)).to_have_count(1)
+        await page.reload()
+        await expect(page.locator(".k-chat-messages").get_by_text(DIRECT_FIRST_LINE, exact=True)).to_have_count(1)
+        assert calls.count("/api/chat/start/stream") == 1, calls
+        assert not set(calls).intersection({"/api/chat/stream", "/api/chat", "/api/chat/settings/opening"})
+        print("Verified a signed-in touch suggestion, explicit one-shot submit and reload without a resend.", flush=True)
+    finally:
+        await context.close()
 
 
 async def check_opening_proxy_fallback(browser, origin, entry, cookie):
@@ -13,6 +71,7 @@ async def check_opening_proxy_fallback(browser, origin, entry, cookie):
     try:
         await context.add_cookies([cookie])
         page = await context.new_page()
+        await use_separate_opening(page)
         await page.goto(origin + entry)
         draft = "fixture draft after the delivery signal disappears"
         await page.get_by_role("textbox", name="First message").fill(draft)
@@ -51,6 +110,7 @@ async def check_chat_chunk_recovery(browser, origin, entry, cookies, chat_script
     try:
         await context.add_cookies(cookies)
         page = await context.new_page()
+        await use_separate_opening(page)
         requested, fail_script = asyncio.Event(), asyncio.Event()
         sent, quotes = [], []
 

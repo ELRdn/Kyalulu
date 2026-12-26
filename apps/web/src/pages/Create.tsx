@@ -3,6 +3,7 @@ import PublishWorkButton from '../components/PublishWorkButton';
 import PublicationSubmit from '../components/PublicationSubmit';
 import { useCapabilities } from '../lib/capabilities';
 import { RuntimeDownload, RuntimeImage } from '../components/RuntimeMedia';
+import CharacterArt from '../components/ui/CharacterArt';
 import ScenePreview from '../components/ScenePreview';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -47,7 +48,7 @@ export default function Create() {
 function GuestCreate() {
   const en = useLanguage() === 'en';
   const [sample, setSample] = useState<CharacterInfo | null>(null);
-  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginReturn, setLoginReturn] = useState('');
   useDocumentTitle(en ? 'Create' : 'つくる');
   useEffect(() => {
     let active = true;
@@ -63,14 +64,14 @@ function GuestCreate() {
       <h2 id="k-create-guest-title">{en ? 'Just decide three things' : '3つ決めるだけ'}</h2>
       <p>{en ? 'Your character could become someone\'s company for the day.' : 'あなたのキャラが、誰かの「今日の一人」になるかも。'}</p>
       <ol className="k-create-steps">{steps.map(([title, example], index) => <li key={title}><span className="k-create-steps__n" aria-hidden="true">{index + 1}</span><span><strong>{title}</strong><small>{example}</small></span></li>)}</ol>
-      {sample && <Link to={`/characters/${sample.id}`} className="k-create-sample">
-        <span className="k-create-sample__img">{sample.portrait_url ? <RuntimeImage src={sample.portrait_url} alt="" loading="lazy" /> : <Icon name="user" size={22} />}</span>
-        <span><small>{en ? 'Example' : '完成見本'}</small><strong>{sample.display_name}</strong><span>{en ? 'An official character made from these three' : 'この3つから生まれた公式キャラ'}</span></span>
+      {sample && <Link to={`/characters/${encodeURIComponent(sample.id)}`} className="k-create-sample">
+        <span className="k-create-sample__img"><CharacterArt id={sample.id} name={sample.display_name} src={sample.portrait_url} /></span>
+        <span><strong>{sample.display_name}</strong><span>{en ? 'See the finished example' : '完成見本を見る'} <Icon name="arrow" size={16} /></span></span>
       </Link>}
-      <Button className="k-create-cta" onClick={() => setLoginOpen(true)}>{en ? 'Create a character' : 'キャラをつくる'}</Button>
-      <button type="button" className="k-text-link" onClick={() => setLoginOpen(true)}>{en ? 'Import from a file' : 'ファイルから取り込む'}</button>
+      <Button className="k-create-cta" onClick={() => setLoginReturn('/create?edit=new')}><Icon name="pen" size={18} />{en ? 'Create a character' : 'キャラをつくる'}</Button>
+      <button type="button" className="k-text-link" onClick={() => setLoginReturn('/create?import=1')}><Icon name="upload" size={17} />{en ? 'Import from a file' : 'ファイルから取り込む'}</button>
     </section>
-    {loginOpen && <CloudLogin returnTo="/create?edit=new" onClose={() => setLoginOpen(false)} />}
+    {loginReturn && <CloudLogin returnTo={loginReturn} onClose={() => setLoginReturn('')} />}
   </div>;
 }
 
@@ -306,7 +307,7 @@ function CreateWorkspace() {
         </div>}
       </Dialog>
   </>;
-  const editorHint = !document?.name.trim() ? (en?'Enter a name to enable saving':'名前を入力すると保存できます') : hasInvalid ? (en?'Check your input':'入力内容を確認してください') : dirty ? (en?`Saving to ${storageLabel} is not complete`:`${storageLabel}への保存はまだ完了していません`) : (en?'Saved to the library':'ライブラリへの保存が完了しています');
+  const editorHint = !document?.name.trim() ? (en?'Enter a name to enable saving':'名前を入力すると保存できます') : hasInvalid ? (en?'Check your input':'入力内容を確認してください') : dirty ? (en?`Choose Save to add your changes to ${storageLabel}.`:`「保存」を押すと${storageLabel}に反映されます。`) : (en?'Saved to the library':'ライブラリへの保存が完了しています');
 
   if (document) {
     const portrait = portraitOf(document), firstLine = typeof document.data.first_mes === 'string' ? document.data.first_mes : '', hook = typeof document.data.hook === 'string' ? document.data.hook : '';
@@ -314,8 +315,19 @@ function CreateWorkspace() {
     return <div className="k-page k-create k-create--focus k-create-edit">
     {confirmation}
     <header className="k-create-editor-head">
-      <div className="k-create-editor-head__title"><button type="button" className="k-back-link" disabled={busy} onClick={() => void closeEditor()} aria-label={en?'Back to my library':'マイライブラリに戻る'}><Icon name="back" size={20} /></button><h1 className="k-page-title">{title}{document.name && <span className="k-create-editor-head__name"> · {document.name}</span>}</h1></div>
-      <div className="k-create-editor-head__actions"><span className="k-create-draft-state" role="status">{draftSaved ? (en?'Autosaved':'自動保存済み') : ''}{editing ? (en?` · Version ${editing.revision}`:` · 版${editing.revision}`) : ''}</span><Button size="sm" disabled={busy || hasInvalid || !document.name.trim()} onClick={() => void save()}>{busy ? (en?'Saving…':'保存中…') : (en?'Save':'保存')}</Button></div>
+      <div className="k-create-editor-head__title">
+        <button type="button" className="k-back-link" disabled={busy} onClick={() => void closeEditor()}
+          aria-label={en?'Back to my library':'マイライブラリに戻る'}><Icon name="back" size={20} /></button>
+        <div>
+          <h1 className="k-page-title">{title}{document.name && <span className="k-create-editor-head__name"> · {document.name}</span>}</h1>
+          <span className="k-create-draft-state" role="status">
+            {hasInvalid ? (en ? 'Check unsaved fields' : '未保存の入力を確認してください')
+              : dirty ? draftSaved ? (en ? 'Draft saved in this tab' : 'このタブに下書き保存済み') : (en ? 'Unsaved draft' : '下書き未保存')
+              : editing ? (en ? `Saved · Version ${editing.revision}` : `保存済み · 版${editing.revision}`) : ''}
+          </span>
+        </div>
+      </div>
+      <div className="k-create-editor-head__actions"><Button size="sm" disabled={busy || hasInvalid || !document.name.trim()} onClick={() => void save()}>{busy ? (en?'Saving…':'保存中…') : (en?'Save':'保存')}</Button></div>
     </header>
     {banners}
     {conflict && editing && <div className="k-create-note" role="alert"><p>{en?'Another device changed this item. Your draft is retained. Review the latest version before saving.':'別の端末で変更されています。この下書きは残っています。保存前に最新版を確認してください。'}</p><Button variant="secondary" disabled={busy} onClick={() => void reviewConflict()}>{en?'Review conflicting version':'競合した版を確認'}</Button></div>}
@@ -363,6 +375,7 @@ function CreateWorkspace() {
     {banners}
     {lastPreview && <div className="k-create-resume"><div><strong>{en?'A temporary import draft is available':'取り込みの一時下書きがあります'}</strong><p>{en?'Continue reviewing unsaved content. If the import expired, load the original file again.':'保存前の内容を続きから確認できます。取り込みの有効期限が切れた場合は、原本を再度読み込んでください。'}</p></div><Button variant="secondary" size="sm" onClick={() => setQuery({ preview: lastPreview }, { replace: true })}>{en?'Resume draft':'下書きを再開'}</Button></div>}
     <section className="k-create-hero" aria-labelledby="k-create-hero-title">
+      <img src={`${import.meta.env.BASE_URL}mascot/v2/pose-wave.webp`} alt="" width={132} height={132} />
       <h2 id="k-create-hero-title">{en?'Create a new character':'新しいキャラをつくる'}</h2>
       <p>{en?'Start from three things: name and look, one line that sets the scene, and the first line they say.':'名前と姿・場面の一言・最初のセリフの3つから始められます。'}</p>
       <Button className="k-create-cta" onClick={() => openEditor('new', 'character')}><Icon name="plus" size={16} /> {en?'Create new':'新しくつくる'}</Button>

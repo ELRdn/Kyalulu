@@ -1,4 +1,5 @@
-import { RuntimeImage } from '../RuntimeMedia';
+import CharacterArt from './CharacterArt';
+import Icon from './Icon';
 import { Link } from "react-router-dom";
 import "./ui.css";
 
@@ -9,6 +10,7 @@ export default function CharacterCard({
   hook,
   portraitUrl,
   priority = false,
+  saved,
 }: {
   id: string;
   displayName: string;
@@ -18,13 +20,14 @@ export default function CharacterCard({
   portraitUrl?: string | null;
   priority?: boolean;
   talks?: number;
+  saved?: boolean;
 }) {
   return (
     <Link to={`/characters/${encodeURIComponent(id)}`} className="k-media-card k-char-card">
       <div className="k-media-card__art">
-        {portraitUrl ? <RuntimeImage src={portraitUrl} alt="" loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined}
-          sizes="(max-width: 767px) calc((100vw - 47px) / 2), 250px" className="k-media-card__img" />
-          : <span className="k-char-card__initial" aria-hidden="true">{displayName.trim().charAt(0)}</span>}
+        <CharacterArt id={id} name={displayName} src={portraitUrl} eager={priority}
+          sizes="(max-width: 767px) calc((100vw - 47px) / 2), 250px" />
+        {saved && <span className="k-char-card__saved"><Icon name="bookmark" size={17} fill="currentColor" /></span>}
       </div>
       <div className="k-media-card__body">
         <div className="k-media-card__title">{displayName}</div>

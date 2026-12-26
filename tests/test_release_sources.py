@@ -240,13 +240,21 @@ def test_mobile_packages_shared_corresponding_source(tmp_path, monkeypatch):
     def corresponding_source(destination):
         destination.mkdir()
         (destination / 'BUILD.md').write_text('shared collector fixture', encoding='utf-8')
+        icon = destination / 'apps/web/public/icons/example.webp'
+        icon.parent.mkdir(parents=True)
+        icon.write_bytes(b'fixture icon')
     monkeypatch.setattr(mobile, 'collect', corresponding_source)
     mobile.main()
     with zipfile.ZipFile(mobile.OUT / 'source/kyalulu-mobile-source.zip') as archive:
-        assert archive.namelist() == ['BUILD.md']
+        assert archive.namelist() == ['BUILD.md', 'MOBILE-SOURCE.txt']
+        assert b'kyalulu-mobile-icons.zip' in archive.read('MOBILE-SOURCE.txt')
         assert archive.read('BUILD.md') == b'shared collector fixture'
     manifest = json.loads((mobile.OUT / 'release-manifest.json').read_text(encoding='utf-8'))
-    assert 'source/kyalulu-mobile-source.zip' in manifest['files']
+    assert manifest['files']['source/kyalulu-mobile-source.zip'] == manifest['source_sha256']
+    assert manifest['files']['source/kyalulu-mobile-icons.zip'] == manifest['icons_sha256']
+    with zipfile.ZipFile(mobile.OUT / 'source/kyalulu-mobile-icons.zip') as icons:
+        assert icons.namelist() == ['apps/web/public/icons/example.webp']
+        assert icons.read('apps/web/public/icons/example.webp') == b'fixture icon'
     assert sorted(p.name for p in mobile.OUT.iterdir()) == ['index.html', 'licenses', 'release-manifest.json', 'source', 'sw.js']
 
 
