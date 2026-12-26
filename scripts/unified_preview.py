@@ -41,8 +41,7 @@ async def status():
 
 @app.get('/api/characters')
 async def characters():
-    return {'characters': [{**c, 'portrait_url': '/icons/rei-senpai.png' if c['id'] == 'senior_cool' else
-                           '/icons/shion-butler-1.png' if c['id'] == 'butler' else '/icons/mocha-1.png' if c['id'] == 'mocha_sfw' else None}
+    return {'characters': [{**c, 'portrait_url': c.get('portrait_url')}
                            for c in CATALOG['characters'] if not c.get('nsfw')]}
 
 

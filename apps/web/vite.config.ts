@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import sharp from 'sharp';
-import { officialPortraitNames, officialPortraitWidths } from './src/lib/officialPortraits';
+import { officialPortraitFiles, officialPortraitWidths, offlinePortraitFiles } from './src/lib/officialPortraits';
 import { createHash } from "node:crypto";
 import { readFile, writeFile, mkdir, readdir, copyFile, unlink } from "node:fs/promises";
 import { realpathSync } from 'node:fs';
@@ -124,11 +124,11 @@ function shellPrecache(mobile = false, device = false, relay = ''): Plugin {
       }
       const offlinePortraits: string[] = [];
       const icons = resolve(outDir, 'icons');
-      const previouslyCached = ['rei-senpai', 'shion-butler-1', 'mocha-1'];
-      for (const name of officialPortraitNames) {
-        const source = resolve(root, 'public/icons', name + '.png');
-        const offline = device && previouslyCached.includes(name);
-        if (offline) offlinePortraits.push(`icons/${name}.png`);
+      for (const file of officialPortraitFiles) {
+        const source = resolve(root, 'public/icons', file);
+        const name = file.slice(0, file.lastIndexOf('.'));
+        const offline = device && offlinePortraitFiles.includes(file);
+        if (offline) offlinePortraits.push(`icons/${file}`);
         for (const width of officialPortraitWidths) {
           const filename = `${name}-${width}.webp`;
           await sharp(source).resize({ width }).webp({ quality: 80 }).toFile(resolve(icons, filename));
