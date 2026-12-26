@@ -5,6 +5,7 @@ from dataclasses import replace
 import hashlib
 import hmac
 import json
+import sqlite3
 import time
 from uuid import uuid4
 import httpx
@@ -273,6 +274,34 @@ async def client_for(app, owner=None):
         cookies={"__Host-kyalulu_cloud": token},
     )
     return client
+
+
+@pytest.mark.asyncio
+async def test_snapshot_endpoint_preserves_selection_and_owner(config):
+    app = create_app(config)
+    owner, other = account(app.state.store), account(app.state.store)
+    from python.api.chat import _save_settings
+
+    for identity, label in ((owner, "first fixture"), (other, "second fixture")):
+        context = CloudStorageContext.for_owner(config.root / "tenants", identity)
+        context.directory.mkdir(parents=True)
+        with storage_context(context):
+            await _save_settings("selected", label, 0.8)
+            await _save_settings("excluded", "excluded fixture", 0.8)
+
+    async with await client_for(app, owner) as first, await client_for(app, other) as second:
+        responses = await asyncio.gather(
+            first.get("/api/cloud/sync/snapshot?session=selected"),
+            second.get("/api/cloud/sync/snapshot?session=selected"),
+        )
+    for response, label in zip(responses, ("first fixture", "second fixture"), strict=True):
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        data = response.json()
+        assert (data["revision"], data["deleted"]) == (0, False)
+        assert data["snapshot"]["selected_sessions"] == ["selected"]
+        settings = data["snapshot"]["tables"]["session_settings"]
+        assert [(row["session_id"], row["system_prompt"]) for row in settings] == [("selected", label)]
 
 
 @pytest.mark.asyncio
@@ -682,35 +711,77 @@ async def test_stripe_funded_purchase_replay_and_refund(config):
         )
 
 
+@pytest.mark.parametrize("concurrency", [1, 8, 32])
 @pytest.mark.asyncio
-async def test_queue_fairness_and_cancelled_waiters():
+async def test_queue_fairness_and_cancelled_waiters(concurrency):
     from python.cloud.queue import GenerationQueue
 
-    queue = GenerationQueue(concurrency=1)
+    queue = GenerationQueue(concurrency=concurrency)
     order = []
-    held = asyncio.Event()
     release = asyncio.Event()
 
     async def blocker():
         async with queue.slot():
-            held.set()
             await release.wait()
 
     async def job(name, weight):
         async with queue.slot(weight):
             order.append(name)
 
-    block = asyncio.create_task(blocker())
-    await held.wait()
+    blockers = [asyncio.create_task(blocker()) for _ in range(concurrency)]
+    await asyncio.sleep(0)
+    assert queue.active == concurrency
     tasks = [
         asyncio.create_task(job(name, weight))
         for name, weight in [("p1", 2), ("p2", 2), ("n1", 1), ("p3", 2), ("n2", 1)]
     ]
     await asyncio.sleep(0)
+    cancelled = asyncio.create_task(job("cancelled", 2))
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
     release.set()
-    await asyncio.gather(block, *tasks)
+    await asyncio.gather(*blockers, *tasks)
+    assert [name for name in order if name.startswith("p")] == ["p1", "p2", "p3"]
+    assert [name for name in order if name.startswith("n")] == ["n1", "n2"]
     assert order.index("n1") < order.index("p3")
-    assert order[-1] == "n2" and queue.active == 0
+    assert queue.active == 0 and not any(queue.queues.values())
+
+
+@pytest.mark.asyncio
+async def test_download_page_retains_an_hour_without_a_write_per_read(config, monkeypatch):
+    from python.cloud import transfers as paged
+
+    store = CloudStore(config)
+    owner = account(store)
+    context = CloudStorageContext.for_owner(config.root / "tenants", owner)
+    with storage_context(context):
+        await storage.init_db()
+    path = context.directory / "data.db"
+    with paged.connection(path) as db:
+        db.execute("INSERT INTO chat_history(session_id,role,content) VALUES('chat','user','fixture')")
+    transfers = paged.Transfers(store, SyncService(store))
+    transfer = transfers.download(owner, path, None)["transfer_id"]
+    expires = transfers.inspect(owner, transfer)["expires"]
+    now = expires - paged.TTL - 1
+    monkeypatch.setattr(paged.time, "time", lambda: now)
+
+    saved = transfers.page(owner, transfer, 0)
+    assert transfers.page(owner, transfer, 0) == saved
+    assert transfers.inspect(owner, transfer)["expires"] == expires
+    now += 2
+    with pytest.raises(CloudError, match="transfer_page_not_found"):
+        transfers.page(owner, transfer, 100)
+    assert transfers.inspect(owner, transfer)["expires"] == expires
+    assert transfers.page(owner, transfer, 0) == saved
+    new_expiry = now + paged.TTL + paged.DOWNLOAD_RENEWAL_INTERVAL
+    assert transfers.inspect(owner, transfer)["expires"] == new_expiry
+    now += paged.TTL - 1
+    assert transfers.page(owner, transfer, 0) == saved
+    now = transfers.inspect(owner, transfer)["expires"]
+    with pytest.raises(CloudError, match="transfer_expired"):
+        transfers.page(owner, transfer, 0)
 
 
 @pytest.mark.asyncio
@@ -838,6 +909,17 @@ async def test_sync_pages_screened_replay_and_export_without_secrets(config):
             route + "/commit", json={"pages": 1, "chain": first.json()["chain"]}
         )
         assert committed.status_code == 200, committed.text
+        download = await client.post("/api/cloud/sync/transfers", json={
+            "direction": "download", "selected_sessions": ["a"],
+        })
+        assert download.status_code == 200
+        receipt = download.json()
+        assert receipt["revision"] == 1 and receipt["pages"] > 0
+        path = f"/api/cloud/sync/transfers/{receipt['transfer_id']}/pages"
+        assert (await client.get(f"{path}/0")).json() == page
+        assert (await client.get(f"{path}/{receipt['pages']}")).status_code == 404
+        async with await client_for(app, account(app.state.store)) as other:
+            assert (await other.get(f"{path}/0")).status_code == 404
         export = await client.get("/api/cloud/export")
         assert export.status_code == 200
         with zipfile.ZipFile(io.BytesIO(export.content)) as archive:
@@ -846,6 +928,37 @@ async def test_sync_pages_screened_replay_and_export_without_secrets(config):
                 b"remember-the-character" in raw and b"sk-must-never-export" not in raw
             )
         assert not list((config.root / "exports" / owner).iterdir())
+
+
+@pytest.mark.asyncio
+async def test_export_checks_pending_without_waiting_for_owner_lock(config):
+    app = create_app(config)
+    owner = account(app.state.store)
+    async with await client_for(app, owner) as client:
+        assert (await client.get("/api/cloud/export?check=true")).status_code == 204
+        path = config.root / "tenants" / owner / "data.db"
+        with sqlite3.connect(path) as db:
+            db.execute(
+                "INSERT INTO generations (generation_id,session_id,status,fingerprint) "
+                "VALUES ('pending-export','a','pending','fixture')"
+            )
+        async with app.state.jobs.locks[owner]:
+            for route in ("/api/cloud/export?check=true", "/api/cloud/export"):
+                response = await asyncio.wait_for(client.get(route), 1)
+                assert response.status_code == 409
+                assert response.json()["code"] == "stop_generation_before_sync"
+            for route, body in (
+                ("/api/chat/sessions/a/branch", {"message_id": 1}),
+                ("/api/imports/text/preview", {"text": "Synthetic fixture."}),
+                ("/api/cloud/backups/fixture/restore", {}),
+            ):
+                response = await asyncio.wait_for(client.post(route, json=body), 1)
+                assert response.status_code == 409
+                assert response.json()["code"] == "stop_generation_before_editing"
+        with sqlite3.connect(path) as db:
+            db.execute("DELETE FROM generations WHERE generation_id='pending-export'")
+        assert (await client.get("/api/cloud/export?check=true")).status_code == 204
+        assert (await client.get("/api/cloud/export")).status_code == 200
 
 
 def test_pending_tariff_stays_fixed_and_old_quotes_are_rejected(config, monkeypatch):

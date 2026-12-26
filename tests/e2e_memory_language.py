@@ -55,7 +55,7 @@ async def main():
                     await field.fill('辛いものが苦手です')
                     await page.get_by_role('button', name='Remember this' if en else '覚えてもらう', exact=True).click()
                     await page.get_by_text('辛いものが苦手です', exact=True).wait_for()
-                    await page.get_by_text('Review and correct conversation summaries' if en else '会話の要約を確認・訂正', exact=True).click()
+                    # Summaries are always shown since the Penpot rebuild; no disclosure to open.
                     await page.locator('article').get_by_role('button', name='Correct' if en else '訂正', exact=True).click()
                     await page.get_by_role('textbox', name='Correct summary' if en else '要約を訂正', exact=True).fill('Corrected fixture summary')
                     await page.get_by_role('button', name='Save correction' if en else '訂正を保存', exact=True).click()
@@ -65,7 +65,7 @@ async def main():
                     assert stored['payload']['summaries'][0]['revision'] == 2
                     assert len(stored['payload']['memories']) == 2
                     if en:
-                        assert 'Corrected manually' in await page.locator('main').inner_text()
+                        assert 'Corrected manually' in await page.locator('.k-summary-card__head strong').get_attribute('title')
                     assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth'), 'Horizontal overflow'
                     await page.screenshot(path=str(OUTPUT / f'{language}-{width}-{theme}.png'), full_page=True)
                     results.append({'language': language, 'width': width, 'theme': theme, 'quote_consent_required_and_revocable': True, 'canceled_erasure_kept_memories': True, 'device_edits_saved': True, 'overflow': False})

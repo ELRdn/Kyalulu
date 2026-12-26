@@ -9,6 +9,7 @@ import { preferences, savePreferences, rememberOwner, generationBusy } from '../
 import { MODELS, fingerprint } from '../mobile/models';
 import { saveModelStatus } from '../mobile/store';
 import '../index.css';
+export { HashRouter };
 
 let calls=0,paused=false,pausedLoad=false,loading=false,terminations=0;
 let heldCall=0,resumeGeneration:(()=>void)|undefined;

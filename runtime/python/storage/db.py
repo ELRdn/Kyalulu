@@ -1,9 +1,14 @@
 """SQLite 初期化・マイグレーション (軽量版)"""
 
-from python.storage.context import get_db_path
-import aiosqlite
+from contextlib import closing
 import os
 from pathlib import Path
+import sqlite3
+
+import aiosqlite
+import anyio
+
+from python.storage.context import CURRENT_STORAGE, get_db_path
 
 DB_PATH = Path(os.environ.get("KYALULU_DATA_DIR", str(Path(__file__).resolve().parents[2]))) / "data.db"
 
@@ -173,6 +178,8 @@ CREATE TABLE IF NOT EXISTS unified_local_links (
 """
 
 
+CLOUD_SCHEMA_DDL = "BEGIN IMMEDIATE;\n" + DDL
+
 # M3/M6/M7 マイグレーション
 MIGRATIONS = [
     "ALTER TABLE session_settings ADD COLUMN character_id TEXT",
@@ -190,12 +197,41 @@ MIGRATIONS = [
 ]
 
 
+def database_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_dev, stat.st_ino
+
+
+def _initialize_hosted(path: Path) -> None:
+    # Run the schema and historical migrations as one worker job and transaction.
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(CLOUD_SCHEMA_DDL)
+        for sql in MIGRATIONS:
+            try:
+                db.execute(sql)
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+
+
 async def init_db() -> None:
     """DB初期化（存在しなければ作成）+ 軽量マイグレーション"""
-    get_db_path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-    async with aiosqlite.connect(get_db_path(DB_PATH)) as db:
+    path = get_db_path(DB_PATH)
+    context = CURRENT_STORAGE.get()
+    # Hosted requests carry the identity that passed the owner-locked initialization.
+    # A replaced database or an unavailable inode keeps the usual migration path.
+    initialized = context.initialized_db if context else None
+    if initialized and initialized[1] and initialized == database_identity(path):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if context:
+        await anyio.to_thread.run_sync(_initialize_hosted, path)
+        return
+    async with aiosqlite.connect(path) as db:
         await db.executescript(DDL)
-        await db.commit()
         # マイグレーション（列が無ければ追加、あれば無視）
         for sql in MIGRATIONS:
             try:

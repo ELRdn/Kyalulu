@@ -16,6 +16,8 @@ export function gradientFor(seed: string) {
   return GRADIENTS[h % GRADIENTS.length];
 }
 
+const avatarWidths = { xs: 24, sm: 32, md: 48, lg: 56, xl: 96 };
+
 export default function Avatar({
   name,
   seed,
@@ -36,7 +38,7 @@ export default function Avatar({
   const image = src || (showMascot ? `${import.meta.env.BASE_URL}mascot/v2/face-default.webp` : null);
   return (
     <span className={`k-avatar k-avatar--${size} ${image ? "k-avatar--image" : ""} ${showMascot ? "k-avatar--mascot" : ""}`} style={image ? undefined : { background: gradientFor(seed ?? name) }} aria-hidden="true">
-      {image ? (showMascot ? <img src={image} alt="" loading="lazy" decoding="async" /> : <RuntimeImage src={image} alt="" loading="lazy" />) : <span className="k-avatar__initial">{initial}</span>}
+      {image ? (showMascot ? <img src={image} alt="" loading="lazy" decoding="async" /> : <RuntimeImage src={image} alt="" sizes={`${avatarWidths[size]}px`} loading="lazy" decoding="async" />) : <span className="k-avatar__initial">{initial}</span>}
     </span>
   );
 }

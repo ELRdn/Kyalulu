@@ -42,7 +42,7 @@ async def main():
 
                     await page.goto(address); await mount()
                     en = language == 'en'
-                    await page.evaluate('location.hash="/profile"')
+                    await page.evaluate('location.hash="/profile/devices"')
                     await page.get_by_role('link', name='On-device research and ratings' if en else '端末内の比較・評価', exact=True).click()
                     await page.get_by_role('button', name='▶ Run' if en else '▶ 実行', exact=True).wait_for()
                     await page.get_by_label('Scenario' if en else 'シナリオ', exact=True).select_option('mocha_memory_001')
@@ -105,7 +105,7 @@ async def main():
                     await page.wait_for_function('window.__DEVICE_RESEARCH__.status().calls===2')
                     middle = await page.evaluate('window.__DEVICE_RESEARCH__.api("/api/experiments")')
                     assert len(middle['data']['experiments']) == 3, [e['status'] for e in middle['data']['experiments']]
-                    await page.evaluate('location.hash="/profile"')
+                    await page.evaluate('location.hash="/profile/devices"')
                     await page.wait_for_function('!window.__DEVICE_RESEARCH__.status().busy')
                     await page.get_by_role('link', name='On-device research and ratings' if en else '端末内の比較・評価', exact=True).click()
                     current = await page.evaluate('window.__DEVICE_RESEARCH__.api("/api/experiments")')

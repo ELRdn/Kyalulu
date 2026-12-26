@@ -64,6 +64,8 @@ class CloudConfig:
     moderator_owners: tuple[str, ...] = ()
     yoti_sdk_id: str = ""
     yoti_api_key: str = ""
+    generation_concurrency: int = 2
+    generation_queue_max: int = 32
 
     def __post_init__(self):
         origin = urlsplit(self.origin)
@@ -93,6 +95,10 @@ class CloudConfig:
             raise ValueError("invalid cloud signup limit")
         if type(self.trial_credits) is not int or not 0 <= self.trial_credits <= 1000:
             raise ValueError("invalid cloud trial credits")
+        if type(self.generation_concurrency) is not int or not 1 <= self.generation_concurrency <= 64:
+            raise ValueError("KYALULU_CLOUD_GENERATION_CONCURRENCY must be an integer from 1 to 64")
+        if type(self.generation_queue_max) is not int or not 0 <= self.generation_queue_max <= 128:
+            raise ValueError("KYALULU_CLOUD_GENERATION_QUEUE_MAX must be an integer from 0 to 128")
         if self.private_test:
             if (len(self.allowed_emails) != 1 or self.signup_limit != 1 or self.trial_credits
                     or self.billing_enabled or self.ads_enabled or self.operator_backend != "openrouter"
@@ -126,6 +132,13 @@ class CloudConfig:
         if os.getenv("KYALULU_CLOUD_MODE") != "1":
             raise ValueError("set KYALULU_CLOUD_MODE=1 to start the separate hosted service")
         flag = lambda key: os.getenv(key, "0") == "1"
+
+        def integer(key, default):
+            try:
+                return int(os.getenv(key, str(default)))
+            except ValueError:
+                raise ValueError(f"{key} must be an integer") from None
+
         return cls(
             root=Path(os.environ["KYALULU_CLOUD_DATA_DIR"]).resolve(),
             unified_enabled=flag("KYALULU_UNIFIED_APP_ENABLED"),
@@ -147,6 +160,8 @@ class CloudConfig:
             openrouter_key=os.getenv("KYALULU_OPENROUTER_API_KEY", ""),
             openrouter_approved=flag("KYALULU_OPENROUTER_APPROVED"),
             signup_limit=int(os.getenv("KYALULU_CLOUD_SIGNUP_LIMIT", "10")),
+            generation_concurrency=integer("KYALULU_CLOUD_GENERATION_CONCURRENCY", 2),
+            generation_queue_max=integer("KYALULU_CLOUD_GENERATION_QUEUE_MAX", 32),
             stripe_key=os.getenv("KYALULU_STRIPE_SECRET_KEY", ""),
             stripe_webhook_secret=os.getenv("KYALULU_STRIPE_WEBHOOK_SECRET", ""),
             stripe_prices=tuple(

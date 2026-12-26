@@ -23,11 +23,11 @@ FEATURES = ('regenerate', 'suggestions', 'stored_context', 'progress', 'branch',
             'permanent_delete', 'summaries', 'world_memory', 'story_rules',
             'community', 'media_playback', 'media_generation')
 WORDS = {
-    'ja': {'balance': 'クレジットを補充', 'buy': '追加購入', 'watch': '動画を見て補充',
-           'close': '閉じる', 'device': 'この端末', 'pc': '自分のPC', 'target': '実行先',
+    'ja': {'balance': 'クレジット、なくなっちゃった…', 'buy': 'クレジットを見る', 'more': 'ほかの方法', 'watch': '動画を見て補充',
+           'close': 'あとで', 'device': 'この端末', 'pc': '自分のPC', 'target': '実行先',
            'next': '次へ', 'send': '送信', 'ad': '広告', 'play': '動画を再生', 'pending': '確認中'},
-    'en': {'balance': 'Add credits', 'buy': 'Buy credits', 'watch': 'Watch to earn credits',
-           'close': 'Close', 'device': 'This device', 'pc': 'My PC', 'target': 'Run on',
+    'en': {'balance': 'Out of credits…', 'buy': 'See credits', 'more': 'Other ways', 'watch': 'Watch to earn credits',
+           'close': 'Later', 'device': 'This device', 'pc': 'My PC', 'target': 'Run on',
            'next': 'Next', 'send': 'Send', 'ad': 'Advertisement', 'play': 'Play video', 'pending': 'Checking'},
 }
 
@@ -82,6 +82,7 @@ class FictionalAPI:
             '/api/cloud/status': {'app_commercial': commercial, 'billing_available': True,
                 'ads_available': True, 'operator_route': {'provider': 'fixture'}},
             '/api/cloud/app/status': commercial,
+            '/api/cloud/account': {'wallet': {'credits': 0}},
             '/api/cloud/profile': {'revision': 1, 'display_name': 'Fictional user',
                                   'saved_characters': [], 'pinned_sessions': []},
             '/api/capabilities': {'schema_version': 1, 'mode': 'cloud' if cloud else 'local',
@@ -192,32 +193,30 @@ async def run_case(browser, origin, output, language, width, theme, scenario):
             return result
         await page.locator('.k-page--home').wait_for()
         await page.wait_for_load_state('networkidle')
-        await expect(page.locator('html')).to_have_attribute('data-theme', theme)
+        # The Penpot rebuild ships one dark theme; the requested color scheme must not switch it.
+        await expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
         await expect(page.get_by_role('combobox', name=t['target'], exact=True)).to_have_value(api.target)
         free = scenario in ('free', 'guest')
 
         async def banner(where):
             slot = page.locator('.k-ad-slot')
-            check(where + ': banner visibility', await slot.count() == int(free))
+            # Without a configured ad provider the slot is omitted entirely.
+            check(where + ': banner visibility', await slot.count() == int(free and bool(api.banner)))
             if free and await slot.count():
                 await expect(slot).to_have_attribute('aria-label', t['ad'])
                 box = await slot.bounding_box()
                 check(where + ': 50px banner', box is not None and abs(box['height'] - 50) < .1, box)
-                if api.banner:
-                    frame = slot.locator('iframe')
-                    await expect(frame).to_have_attribute('title', t['ad'])
-                    await expect(frame).to_have_attribute('sandbox', 'allow-scripts')
-                    await expect(frame).to_have_attribute('referrerpolicy', 'no-referrer')
-                    check(where + ': isolated fictional ad', await frame.get_attribute('src') == AD_ORIGIN + '/banner')
-                else:
-                    await expect(slot.locator('.k-ad-label')).to_have_text(t['ad'])
-                    check(where + ': missing provider keeps labelled slot without iframe', await slot.locator('iframe').count() == 0)
+                frame = slot.locator('iframe')
+                await expect(frame).to_have_attribute('title', t['ad'])
+                await expect(frame).to_have_attribute('sandbox', 'allow-scripts')
+                await expect(frame).to_have_attribute('referrerpolicy', 'no-referrer')
+                check(where + ': isolated fictional ad', await frame.get_attribute('src') == AD_ORIGIN + '/banner')
             check(where + ': no horizontal overflow', await page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
 
         await banner('home')
         await page.screenshot(path=str(output / (name + '-home.png')), full_page=True, animations='disabled')
         await page.goto(origin + {'device': '/device/#/discover', 'local': '/#/discover'}.get(scenario, '/discover'))
-        await page.get_by_role('heading', name='Explore' if language == 'en' else 'さがす', exact=True).wait_for()
+        await page.get_by_role('heading', name='Search' if language == 'en' else 'さがす', exact=True).wait_for()
         await page.wait_for_load_state('networkidle')
         await banner('discover')
         await page.screenshot(path=str(output / (name + '-discover.png')), full_page=True, animations='disabled')
@@ -248,12 +247,21 @@ async def run_case(browser, origin, output, language, width, theme, scenario):
                 check('quote contains the typed draft', bool(writes) and
                     writes[-1].get('body', {}).get('messages', []) == [{'role': 'user', 'content': DRAFT}], writes)
                 check('402 restores draft and clears pending generation', await recovery_records(page) == initial)
-                for key in ('buy', 'watch', 'device', 'pc', 'close'):
+                for key in ('buy', 'close'):
                     await expect(dialog.get_by_role('button', name=t[key], exact=True)).to_be_visible()
-                check('dialog fits viewport', await dialog.evaluate('''el => {
-                    const box=el.querySelector('.k-dialog').getBoundingClientRect();
-                    return box.left>=0 && box.right<=innerWidth && box.top>=0 && box.bottom<=innerHeight;
-                }'''))
+                # The other ways stay folded until asked for.
+                if not await dialog.locator('details').evaluate('el => el.open'):
+                    await dialog.locator('summary').filter(has_text=t['more']).click()
+                for key in ('watch', 'device', 'pc'):
+                    await expect(dialog.get_by_role('button', name=t[key], exact=True)).to_be_visible()
+                fit = await dialog.evaluate('''async el => {
+                    const sheet=el.querySelector('.k-dialog');
+                    await Promise.all(sheet.getAnimations().map(animation => animation.finished));
+                    const box=sheet.getBoundingClientRect();
+                    return {ok: box.left>=0 && box.right<=innerWidth && box.top>=0 && box.bottom<=innerHeight,
+                        left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: innerWidth, height: innerHeight};
+                }''')
+                check('dialog fits viewport', fit['ok'], fit)
 
             await insufficient()
             await page.screenshot(path=str(output / (name + '-credits.png')), full_page=True, animations='disabled')

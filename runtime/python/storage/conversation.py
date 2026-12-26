@@ -39,14 +39,21 @@ async def _summaries(db, session_id):
     return [_summary(row) for row in rows]
 
 
-async def _revision(db, session_id):
+async def _context_snapshot(db, session_id):
     settings = await (await db.execute("SELECT system_prompt,temperature,character_id,persona_id,world_id,intro,library_binding "
                                       "FROM session_settings WHERE session_id IN (?, '__global__') ORDER BY CASE WHEN session_id=? THEN 0 ELSE 1 END LIMIT 1",
                                       (session_id, session_id))).fetchone()
     state = await (await db.execute("SELECT state_json FROM runtime_states WHERE session_id=?", (session_id,))).fetchone()
-    payload = [await _history(db, session_id), await _summaries(db, session_id),
-               list(settings) if settings else None, state[0] if state else None]
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    history = await _history(db, session_id)
+    summaries = await _summaries(db, session_id)
+    payload = [history, summaries, list(settings) if settings else None, state[0] if state else None]
+    revision = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    return revision, history, summaries
+
+
+async def _revision(db, session_id):
+    revision, _, _ = await _context_snapshot(db, session_id)
+    return revision
 
 
 async def revision(session_id: str) -> str:
@@ -60,7 +67,8 @@ async def context(session_id: str) -> dict:
     async with aiosqlite.connect(get_db_path(storage.DB_PATH)) as db:
         await db.execute("BEGIN")
         scope = await (await db.execute("SELECT scope FROM session_scopes WHERE session_id=?", (session_id,))).fetchone()
-        return {"history_revision": await _revision(db, session_id), "summaries": await _summaries(db, session_id),
+        revision, _, summaries = await _context_snapshot(db, session_id)
+        return {"history_revision": revision, "summaries": summaries,
                 **({"scope": scope[0]} if scope else {}),
                 "summary_policy": {"chapter_messages": CHAPTER_MESSAGES, "arc_chapters": ARC_CHAPTERS,
                                    "method": "extractive", "additional_api_cost": 0}}
@@ -82,49 +90,65 @@ def _extract(messages):
 async def refresh(db, session_id):
     """Create only closed milestones; preserve user-edited summaries of unchanged sources."""
     history = await _history(db, session_id)
+    chapter_count = len(history) // CHAPTER_MESSAGES
+    if not chapter_count:
+        return
+    existing = {(row[0], row[1]): row[2:] for row in await db.execute_fetchall(
+        "SELECT kind,ordinal,id,source_message_ids,text,method FROM conversation_summaries WHERE session_id=?",
+        (session_id,),
+    )}
     chapters = []
-    for ordinal in range(len(history) // CHAPTER_MESSAGES):
+    for ordinal in range(chapter_count):
         source = history[ordinal * CHAPTER_MESSAGES:(ordinal + 1) * CHAPTER_MESSAGES]
         ids = [m["id"] for m in source]
-        await _put_extract(db, session_id, "chapter", ordinal, ids, _extract(source))
-        chapters.append(ids)
-    for ordinal in range(len(chapters) // ARC_CHAPTERS):
-        ids = sum(chapters[ordinal * ARC_CHAPTERS:(ordinal + 1) * ARC_CHAPTERS], [])
-        chapter_rows = await (await db.execute(
-            "SELECT id,text FROM conversation_summaries WHERE session_id=? AND kind='chapter' "
-            "AND ordinal>=? AND ordinal<? ORDER BY ordinal",
-            (session_id, ordinal * ARC_CHAPTERS, (ordinal + 1) * ARC_CHAPTERS))).fetchall()
-        # Arc text comes from editable chapters; source IDs still refer to original messages.
-        text = _extract([{"id": row[0], "role": "chapter", "content": row[1]} for row in chapter_rows])
-        await _put_extract(db, session_id, "arc", ordinal, ids, text)
+        old = existing.get(("chapter", ordinal))
+        encoded = json.dumps(ids)
+        if old and old[1] == encoded:
+            chapter_id, text = old[0], old[2]
+        else:
+            text = _extract(source)
+            chapter_id = await _put_extract(db, session_id, "chapter", ordinal, encoded, text, old)
+        chapters.append((ids, {"id": chapter_id, "role": "chapter", "content": text}))
+    for ordinal in range(chapter_count // ARC_CHAPTERS):
+        source = chapters[ordinal * ARC_CHAPTERS:(ordinal + 1) * ARC_CHAPTERS]
+        # Use the current chapter text, including edits, with the original message IDs.
+        ids = [message_id for chapter_ids, _ in source for message_id in chapter_ids]
+        await _put_extract(db, session_id, "arc", ordinal, json.dumps(ids),
+                           _extract([chapter for _, chapter in source]), existing.get(("arc", ordinal)))
 
 
-async def _put_extract(db, sid, kind, ordinal, ids, text):
-    old = await (await db.execute(
-        "SELECT id,source_message_ids,text,method FROM conversation_summaries WHERE session_id=? AND kind=? AND ordinal=?",
-        (sid, kind, ordinal))).fetchone()
-    encoded = json.dumps(ids)
+async def _put_extract(db, sid, kind, ordinal, encoded, text, old):
     if old and old[1] == encoded:
         if kind == "arc" and old[3] == "extractive" and old[2] != text:
             await db.execute("UPDATE conversation_summaries SET text=?,revision=revision+1 WHERE id=?", (text, old[0]))
-        return
+        return old[0]
+    summary_id = old[0] if old else "sum_" + uuid.uuid4().hex
     await db.execute(
         "INSERT INTO conversation_summaries VALUES(?,?,?, ?,1,?,'extractive',?) "
         "ON CONFLICT(session_id,kind,ordinal) DO UPDATE SET text=excluded.text,source_message_ids=excluded.source_message_ids,"
         "revision=revision+1,method='extractive'",
-        ("sum_" + uuid.uuid4().hex, sid, kind, text, encoded, ordinal))
+        (summary_id, sid, kind, text, encoded, ordinal))
+    return summary_id
 
 
 async def resolve_messages(session_id: str, messages: list[dict], regenerate_message_id: int | None = None,
                            history_revision: str | None = None) -> list[dict]:
+    resolved, _ = await resolve_messages_with_revision(session_id, messages, regenerate_message_id, history_revision)
+    return resolved
+
+
+async def resolve_messages_with_revision(session_id: str, messages: list[dict], regenerate_message_id: int | None,
+                                         history_revision: str | None, *, capture_revision=False, require_existing=False) -> tuple[list[dict], str]:
     await storage.init_db()
     async with aiosqlite.connect(get_db_path(storage.DB_PATH)) as db:
         await db.execute("BEGIN")
-        current = await _revision(db, session_id)
-        if history_revision is None or history_revision != current:
+        current, history, summaries = await _context_snapshot(db, session_id)
+        if require_existing and not history:
+            settings = await db.execute_fetchall("SELECT 1 FROM session_settings WHERE session_id=?", (session_id,))
+            if not settings:
+                raise generations.Conflict("conversation no longer exists")
+        if history_revision != current and not (capture_revision and history_revision is None):
             raise generations.Conflict("history changed; reload conversation context before generation")
-        history = await _history(db, session_id)
-        summaries = await _summaries(db, session_id)
     if not messages or messages[-1].get("role") != "user":
         raise ValueError("stored context requires the latest user message")
     if regenerate_message_id is not None:
@@ -150,7 +174,7 @@ async def resolve_messages(session_id: str, messages: list[dict], regenerate_mes
     resolved = selected + [{"role": m["role"], "content": m["content"]} for m in remaining] + [messages[-1]]
     if len(json.dumps(resolved, ensure_ascii=False).encode()) > CONTEXT_BYTES:
         raise ValueError("stored conversation exceeds context budget; edit summaries or explicitly branch")
-    return resolved
+    return resolved, current
 
 
 async def edit_summary(session_id, summary_id, text, expected_revision):

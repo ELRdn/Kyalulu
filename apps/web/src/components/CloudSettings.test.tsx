@@ -6,9 +6,12 @@ import LocalCloudSync from './LocalCloudSync';
 import { cloudJson } from '../lib/cloud';
 import { apiFetch } from '../lib/transport';
 
-const fixture=vi.hoisted(()=>({language:'en',states:[] as unknown[],next:0,confirm:vi.fn()}));
+const fixture=vi.hoisted(()=>({language:'en',states:[] as unknown[],next:0,setters:[] as ReturnType<typeof vi.fn>[],confirm:vi.fn()}));
 vi.mock('react',async importOriginal=>({...await importOriginal<typeof import('react')>(),
-  useEffect:()=>{},useState:(initial:unknown)=>[fixture.states[fixture.next++]??initial,vi.fn()]}));
+  useEffect:()=>{},useState:(initial:unknown)=>{
+    const setter=vi.fn();fixture.setters.push(setter);
+    return [fixture.states[fixture.next++]??initial,setter];
+  }}));
 vi.mock('../lib/appContext',()=>({useLanguage:()=>fixture.language}));
 vi.mock('../lib/cloud',()=>({cloudJson:vi.fn()}));
 vi.mock('../lib/transport',()=>({apiFetch:vi.fn()}));
@@ -23,12 +26,12 @@ vi.mock('./SyncDevices',()=>({default:()=>null}));
 function button(tree:ReactNode,label:string):ReactElement<any> {
   for(const node of Children.toArray(tree)){
     if(!isValidElement<{children?:ReactNode}>(node))continue;
-    if(node.props.children===label)return node;
+    if(Children.toArray(node.props.children).includes(label))return node;
     try{return button(node.props.children,label);}catch{/* Continue with siblings. */}
   }
   throw Error('Missing button: '+label);
 }
-beforeEach(()=>{fixture.next=0;fixture.states=[];fixture.confirm.mockReset().mockResolvedValue(false);vi.mocked(cloudJson).mockReset();vi.mocked(apiFetch).mockReset();});
+beforeEach(()=>{fixture.next=0;fixture.states=[];fixture.setters=[];fixture.confirm.mockReset().mockResolvedValue(false);vi.mocked(cloudJson).mockReset();vi.mocked(apiFetch).mockReset();});
 
 it.each(['ja','en'])('keeps billing closed and destructive confirmation explicit in %s',async language=>{
   fixture.language=language;
@@ -74,4 +77,46 @@ it('shows subscription quantities before secondary top-ups without starting chec
   expect(html).toContain('Add $5 · 37,500 K-Credits');
   expect(html.indexOf('plus $5')).toBeLessThan(html.indexOf('Add $5'));
   expect(cloudJson).not.toHaveBeenCalled();
+});
+
+
+it.each([
+  ['en', 'Export data', 'Wait for the reply to finish, then export your data again.'],
+  ['ja', 'データをエクスポート', '応答の生成が終わってから、もう一度データをエクスポートしてください。'],
+])('offers a retry during generation in %s', async (language, label, message) => {
+  fixture.language=language;
+  fixture.states=[false,{
+    wallet:{credits:0,plan:'free',lots:[]},entitlements:{storage_bytes:250000000},
+    storage_bytes:0,plans:[],sync:{mode:'off'},
+  }];
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({error:'stop_generation_before_sync'},{status:409}));
+  const createElement=vi.fn();
+  vi.stubGlobal('document',{createElement});
+  try {
+    button(CloudSettings(),label).props.onClick();
+    await vi.waitFor(()=>expect(apiFetch).toHaveBeenCalledWith('/api/cloud/export?check=true',expect.any(Object)));
+    await vi.waitFor(()=>expect(fixture.setters.some(setter=>setter.mock.calls.some(([value])=>value===message))).toBe(true));
+    expect(createElement).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+
+it('hands an export to the native download manager across a server rollback',async()=>{
+  fixture.language='en';
+  fixture.states=[false,{
+    wallet:{credits:0,plan:'free',lots:[]},entitlements:{storage_bytes:250000000},
+    storage_bytes:0,plans:[],sync:{mode:'off'},
+  }];
+  const cancel=vi.fn(), link={href:'',download:'',click:vi.fn()};
+  vi.mocked(apiFetch).mockResolvedValueOnce(new Response(new ReadableStream({cancel}),{
+    headers:{'Content-Type':'application/zip'},
+  }));
+  vi.stubGlobal('document',{createElement:()=>link});
+  try {
+    button(CloudSettings(),'Export data').props.onClick();
+    await vi.waitFor(()=>expect(link.click).toHaveBeenCalledOnce());
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(link.href).toBe('/api/cloud/export');
+    expect(link.download).toBe('kyalulu-cloud.zip');
+  } finally { vi.unstubAllGlobals(); }
 });

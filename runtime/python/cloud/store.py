@@ -4,8 +4,9 @@ All admission and settlement use BEGIN IMMEDIATE. No network await occurs inside
 transactions. Uncertain work retains its worst-case provider cost on restart.
 """
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone, timedelta
+import asyncio
 import hashlib
 import json
 import secrets
@@ -20,6 +21,19 @@ class CloudError(ValueError):
     def __init__(self, code, status=400):
         self.code, self.status = code, status
         super().__init__(code)
+
+
+async def run_attached_transaction(operation):
+    """Let an attached transaction commit while the request loop waits on SQLite."""
+    worker = asyncio.create_task(asyncio.to_thread(asyncio.run, operation))
+    while True:
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # Once the write starts, wait for SQLite's durable outcome before releasing
+            # the owner lock or settling the charge.
+            if worker.done():
+                return worker.result()
 
 
 def period(now=None):
@@ -100,6 +114,8 @@ class CloudStore:
                 db.execute("ALTER TABLE operations ADD COLUMN markup INTEGER NOT NULL DEFAULT 6")
             if "review_required" not in {r[1] for r in db.execute("PRAGMA table_info(operations)")}:
                 db.execute("ALTER TABLE operations ADD COLUMN review_required INTEGER NOT NULL DEFAULT 0")
+            if "awaiting_dispatch" not in {r[1] for r in db.execute("PRAGMA table_info(operations)")}:
+                db.execute("ALTER TABLE operations ADD COLUMN awaiting_dispatch INTEGER NOT NULL DEFAULT 0")
             if "valid_until" not in {r[1] for r in db.execute("PRAGMA table_info(sessions)")}:
                 db.execute("ALTER TABLE sessions ADD COLUMN valid_until REAL NOT NULL DEFAULT 0")
             if "label" not in {r[1] for r in db.execute("PRAGMA table_info(operations)")}:
@@ -112,9 +128,9 @@ class CloudStore:
     def transaction(self):
         db = sqlite3.connect(self.path, timeout=15)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("BEGIN IMMEDIATE")
         try:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE")
             yield db
             db.commit()
         except BaseException:
@@ -122,6 +138,14 @@ class CloudStore:
             raise
         finally:
             db.close()
+
+    @contextmanager
+    def read(self):
+        """Read committed data without taking SQLite's writer lock."""
+        uri = self.path.absolute().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=15)) as db:
+            db.row_factory = sqlite3.Row
+            yield db
 
     def encrypt(self, value):
         return self.cipher.encrypt(value.encode()).decode()
@@ -131,7 +155,8 @@ class CloudStore:
 
     def account(self, owner, *, consent=None, enroll=False):
         owner = str(UUID(owner))
-        with self.transaction() as db:
+        connect = self.transaction if consent else self.read
+        with connect() as db:
             if consent:
                 is_new = not db.execute("SELECT 1 FROM accounts WHERE id=?", (owner,)).fetchone()
                 if is_new:
@@ -360,7 +385,8 @@ class CloudStore:
             db.execute("INSERT INTO quote_provider_tariffs VALUES(?,?)", (quote, provider_tariff))
         return quote
 
-    def reserve(self, owner, operation, request_hash, quote_id, maximum, *, provider_tariff="", label=""):
+    def reserve(self, owner, operation, request_hash, quote_id, maximum, *, provider_tariff="", label="",
+                prepared_quote=None, awaiting_dispatch=False):
         with self.transaction() as db:
             account = db.execute("SELECT suspended FROM accounts WHERE id=?", (owner,)).fetchone()
             if not account or account[0]:
@@ -374,18 +400,23 @@ class CloudStore:
                 if previous["state"] == "pending":
                     raise CloudError("generation_pending", 409)
                 return dict(previous)
-            q = db.execute(
-                "SELECT q.*, COALESCE(p.version,'') AS provider_tariff FROM quotes q "
-                "LEFT JOIN quote_provider_tariffs p ON q.id=p.id WHERE q.id=? AND q.owner=?", (quote_id, owner)
-            ).fetchone()
-            if (
-                not q
-                or q["expires"] <= time.time()
-                or q["fingerprint"] != request_hash
-                or q["tariff"] != TARIFF.version
-                or q["provider_tariff"] != provider_tariff
-            ):
-                raise CloudError("quote_expired", 409)
+            if prepared_quote is not None:
+                # Server prepared this quote and reserves that exact snapshot in this transaction.
+                q = {"max_credits": prepared_quote["credits"], "max_cost": prepared_quote["cost"],
+                     "route": prepared_quote["route"]}
+            else:
+                q = db.execute(
+                    "SELECT q.*, COALESCE(p.version,'') AS provider_tariff FROM quotes q "
+                    "LEFT JOIN quote_provider_tariffs p ON q.id=p.id WHERE q.id=? AND q.owner=?", (quote_id, owner)
+                ).fetchone()
+                if (
+                    not q
+                    or q["expires"] <= time.time()
+                    or q["fingerprint"] != request_hash
+                    or q["tariff"] != TARIFF.version
+                    or q["provider_tariff"] != provider_tariff
+                ):
+                    raise CloudError("quote_expired", 409)
             if type(maximum) is not int or maximum < q["max_credits"]:
                 raise CloudError("quote_not_accepted", 409)
             if q["max_credits"] and self.balance(owner, db) < 1:
@@ -404,7 +435,8 @@ class CloudStore:
             if recent >= (60 if q["route"] == "safety" else 6):
                 raise CloudError("generation_rate_limited", 429)
             db.execute(
-                "INSERT INTO operations(owner,id,fingerprint,state,route,max_credits,max_cost,created,markup,label) VALUES(?,?,?,'pending',?,?,?,?,?,?)",
+                "INSERT INTO operations(owner,id,fingerprint,state,route,max_credits,max_cost,created,markup,label,awaiting_dispatch) "
+                "VALUES(?,?,?,'pending',?,?,?,?,?,?,?)",
                 (
                     owner,
                     operation,
@@ -415,10 +447,12 @@ class CloudStore:
                     time.time(),
                     TARIFF.markup,
                     label,
+                    awaiting_dispatch,
                 ),
             )
             self._hold(db, "funds", "fund_holds", "fund", owner, operation, q["max_cost"])
-            db.execute("DELETE FROM quotes WHERE id=?", (quote_id,))
+            if prepared_quote is None:
+                db.execute("DELETE FROM quotes WHERE id=?", (quote_id,))
             return None
 
     def _hold(self, db, table, holds, column, owner, operation, amount):
@@ -528,12 +562,31 @@ class CloudStore:
             )
         db.execute(f"DELETE FROM {holds} WHERE owner=? AND operation=?", (owner, operation))
 
+    def allow_dispatch(self, owner, operation):
+        with self.transaction() as db:
+            if db.execute("UPDATE operations SET awaiting_dispatch=0 WHERE owner=? AND id=? "
+                          "AND state='pending' AND awaiting_dispatch=1", (owner, operation)).rowcount != 1:
+                raise CloudError("generation_not_reserved", 409)
+
+    def failed_reservation_released(self, owner, operation):
+        # Settlement releases holds and records the terminal outcome in one transaction.
+        with self.read() as db:
+            return db.execute(
+                "SELECT 1 FROM operations WHERE owner=? AND id=? AND state='failed' "
+                "AND charged_credits=0 AND awaiting_dispatch=1",
+                (owner, operation),
+            ).fetchone() is not None
+
     def recover(self):
         with self.transaction() as db:
             pending = [
                 dict(r) for r in db.execute("SELECT * FROM operations WHERE state='pending'")
             ]
         for op in pending:
+            if op["awaiting_dispatch"]:
+                # The durable dispatch gate was never opened, so no provider call could start.
+                self.settle(op["owner"], op["id"], 0, success=False)
+                continue
             path = self.config.root / "tenants" / op["owner"] / "data.db"
             result = None
             completed = False

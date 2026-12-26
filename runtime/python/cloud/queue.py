@@ -12,7 +12,6 @@ class GenerationQueue:
         self.queues = {"normal": deque(), "pro": deque()}
         self.active = 0
         self.turn = 0
-        self.lock = asyncio.Lock()
 
     def pump(self):
         order = ("pro", "pro", "normal")
@@ -27,26 +26,32 @@ class GenerationQueue:
             self.active += 1
             future.set_result(None)
 
-    @asynccontextmanager
-    async def slot(self, weight=1):
+    def reserve(self, weight=1):
+        """Join before sending response headers. Queue changes stay on one event loop."""
+        if self.active == self.concurrency and sum(len(q) for q in self.queues.values()) >= self.maximum:
+            raise CloudError("generation_queue_full", 429)
         future = asyncio.get_running_loop().create_future()
         kind = "pro" if weight > 1 else "normal"
-        admitted = False
-        async with self.lock:
-            if sum(len(q) for q in self.queues.values()) >= self.maximum:
-                raise CloudError("generation_queue_full", 429)
-            self.queues[kind].append(future)
-            self.pump()
+        self.queues[kind].append(future)
+        self.pump()
+        return future
+
+    def release(self, future):
+        if future.done() and not future.cancelled():
+            self.active -= 1
+        else:
+            future.cancel()
+            for queue in self.queues.values():
+                if future in queue:
+                    queue.remove(future)
+                    break
+        self.pump()
+
+    @asynccontextmanager
+    async def slot(self, weight=1):
+        future = self.reserve(weight)
         try:
             await future
-            admitted = True
             yield
         finally:
-            async with self.lock:
-                if admitted or (future.done() and not future.cancelled()):
-                    self.active -= 1
-                else:
-                    future.cancel()
-                    if future in self.queues[kind]:
-                        self.queues[kind].remove(future)
-                self.pump()
+            self.release(future)

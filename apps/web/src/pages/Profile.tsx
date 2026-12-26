@@ -120,11 +120,11 @@ export function MemberProfile() {
             <span className="k-me-profile__name">{displayName || (en ? 'No name yet' : '名前未設定')}</span>
             <Link to="/profile/edit" className="k-me-profile__edit">{en ? 'Edit profile' : 'プロフィールを編集'}</Link>
           </div>
-          {loading ? <p role="status" className="k-me-profile__note">{en ? 'Loading conversation counts…' : '会話の集計を読み込んでいます…'}</p> : !loadError && <div className="k-profile-stats">
-            <Stat value={characterCount} label={en ? 'Met' : '出会った'} />
-            <Stat value={talked.length} label={en ? 'Conversations' : '会話'} />
-            <Stat value={created.length} label={en ? 'Created' : '作った'} />
-          </div>}
+          <div className="k-profile-stats" aria-busy={loading}>
+            <Stat value={loading || loadError ? '—' : characterCount} label={en ? 'Met' : '出会った'} />
+            <Stat value={loading || loadError ? '—' : talked.length} label={en ? 'Conversations' : '会話'} />
+            <Stat value={loading || loadError ? '—' : created.length} label={en ? 'Created' : '作った'} />
+          </div>
         </section>
         {cloud_mode && accountSync.error && <p className="k-me-profile__note" role="alert">{friendlyMessage(accountSync.error, language)}
           <Button size="sm" variant="ghost" onClick={() => void refreshAccountProfile()}>{en ? 'Reload' : '再読み込み'}</Button></p>}
@@ -135,21 +135,25 @@ export function MemberProfile() {
         </Group>
       </aside>
       {loadError && <p role="alert" className="k-me__error">{friendlyMessage(loadError.cause, language)}<Button size="sm" variant="secondary" onClick={() => setRetry(value => value + 1)}>{en ? 'Reload' : '再読込'}</Button></p>}
-      {!loading && !loadError && <div className="k-me__main">
+      <div className="k-me__main" aria-busy={loading}>
         <section className="k-section">
           <div className="k-me__head">
             <h2 className="k-section__title">{en ? 'Saved characters' : '保存したキャラ'}</h2>
-            {savedCharacters.length > 0 && <Link to="/profile/saved" className="k-me__more">{en ? 'All' : 'すべて'}</Link>}
+            {!loading && !loadError && savedCharacters.length > 0 && <Link to="/profile/saved" className="k-me__more">{en ? 'All' : 'すべて'}</Link>}
           </div>
-          {savedCharacters.length ? <div className="k-me__strip">{savedCharacters.slice(0, 8).map(card)}</div>
-            : <EmptyRow text={en ? 'Characters you save appear here.' : '気になる子を保存すると、ここに並びます。'} action={en ? 'Find characters' : 'キャラをさがす'} onAction={() => navigate('/discover')} />}
+          <div className="k-me__cards">
+            {!loading && !loadError && (savedCharacters.length ? <div className="k-me__strip">{savedCharacters.slice(0, 8).map(card)}</div>
+              : <EmptyRow text={en ? 'Characters you save appear here.' : '気になる子を保存すると、ここに並びます。'} action={en ? 'Find characters' : 'キャラをさがす'} onAction={() => navigate('/discover')} />)}
+          </div>
         </section>
         <section className="k-section">
           <h2 className="k-section__title">{en ? 'Characters you made' : '作ったキャラ'}</h2>
-          {created.length ? <div className="k-me__strip">{created.map(card)}</div>
-            : <EmptyRow text={en ? "You haven't made a character yet." : 'まだ自分のキャラはいないね'} action={en ? 'Make one in 3 steps' : '3つ決めて作る'} onAction={() => navigate('/create?edit=new')} />}
+          <div className="k-me__cards">
+            {!loading && !loadError && (created.length ? <div className="k-me__strip">{created.map(card)}</div>
+              : <EmptyRow text={en ? "You haven't made a character yet." : 'まだ自分のキャラはいないね'} action={en ? 'Make one in 3 steps' : '3つ決めて作る'} onAction={() => navigate('/create?edit=new')} />)}
+          </div>
         </section>
-      </div>}
+      </div>
     </div>
   );
 }
@@ -620,7 +624,7 @@ export function SetRow({ label, sub, icon, to, href, onClick, children }: { labe
   return <div className="k-set-row">{body}</div>;
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
+function Stat({ value, label }: { value: number | '—'; label: string }) {
   return (
     <div className="k-profile-stat">
       <span className="k-profile-stat__value">{value}</span>

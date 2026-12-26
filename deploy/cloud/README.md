@@ -7,6 +7,23 @@ character/history/memory database. Relay remains a separate encrypted transport.
 No Redis, Postgres connection, or desktop process is required for Character Core;
 Supabase is used for authentication only. SQLite has a single writer/process.
 
+### Generation admission
+
+`KYALULU_CLOUD_GENERATION_CONCURRENCY` controls active generations (default 2,
+accepted range 1–64). `KYALULU_CLOUD_GENERATION_QUEUE_MAX` controls additional
+waiting sends (default 32, accepted range 0–128). With zero waiting slots, a send
+that finds all active slots occupied receives HTTP 429 `generation_queue_full`.
+When both tiers have waiting work, the queue takes two Pro sends for each normal
+send and preserves arrival order within each tier. One account can have only one
+pending generation. Credit and provider budget checks apply independently.
+
+Keep one Uvicorn worker. The runtime holds a process lock on the data directory,
+and the generation queue, owner locks, live streams and cancellation tasks are
+process-local. The accepted ranges are configuration bounds. Size the service
+against measured provider quotas, request latency, Cloud memory and Relay
+headroom before increasing either setting. Restart the Cloud service to apply
+changes.
+
 For the planned canonical `app.kyalulu.com` deployment, use the separate
 [unified cutover runbook](../../docs/UNIFIED_DEPLOYMENT.md) and the unified bundle's
 `Caddyfile.unified.example`. The legacy examples below remain available; they do

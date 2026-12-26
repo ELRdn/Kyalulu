@@ -41,7 +41,7 @@ async def main():
                     context=await browser.new_context(locale='ja-JP' if language=='ja' else 'en-US',viewport={'width':width,'height':852},color_scheme=theme)
                     held,release=asyncio.Event(),asyncio.Event()
                     state={'status':'normal','fail':False,'hold':True,'countries':'normal'}
-                    status_reads,posts=[],[]
+                    status_reads,posts,tickets=[],[],[]
                     try:
                         async def broker(route):
                             request,url=route.request,urlsplit(route.request.url)
@@ -52,9 +52,16 @@ async def main():
                             headers={'Origin':config.origin}
                             if 'content-type' in request.headers:headers['Content-Type']=request.headers['content-type']
                             if request.method!='GET':
-                                assert url.path=='/api/cloud/auth/login' and request.method=='POST'
-                                body=json.loads(request.post_data);posts.append(body)
-                                assert body=={'email':'fixture@example.test','consent':True,'country':'GB','eligibility_ticket':ticket,
+                                assert url.path in ('/api/cloud/auth/login','/api/cloud/app/eligibility') and request.method=='POST'
+                                body=json.loads(request.post_data)
+                                if url.path=='/api/cloud/app/eligibility':
+                                    # Unified entry re-checks residence and age right before every login request.
+                                    assert body=={'country':'GB','age':20}
+                                    response=await api.post(url.path,headers=headers,content=request.post_data_buffer)
+                                    tickets.append(response.json()['ticket'])
+                                    await route.fulfill(status=response.status_code,json=response.json());return
+                                posts.append(body)
+                                assert body=={'email':'fixture@example.test','consent':True,'country':'GB','eligibility_ticket':tickets[-1],
                                     'operator_backend':'openrouter','provider_consent_version':provider_consent_version(config),'provider_disclosure_version':provider_consent_version(config)}
                                 if state['fail']:
                                     await route.fulfill(status=503,json={'error':'authentication_unavailable'});return
@@ -76,23 +83,28 @@ async def main():
                         await page.goto(origin+'/#/login?returnTo=%2Fchats%2Fselected')
                         login=page.locator('.k-cloud-login')
                         en=language=='en'
-                        await login.get_by_role('heading',name='Sign in / Create an account' if en else 'ログイン / 新規登録',exact=True).wait_for()
+                        await login.get_by_role('heading',name='Sign in to save your conversations' if en else 'ログインして会話を保存しよう',exact=True).wait_for()
                         consent=login.locator('form input[type=checkbox]').nth(0)
                         analytics=login.locator('form input[type=checkbox]').nth(1)
                         await expect(consent).to_be_enabled()
-                        google=login.get_by_role('button',name='Continue with Google' if en else 'Googleで始める',exact=True)
-                        await expect(google).to_be_disabled();await consent.check();await expect(google).to_be_disabled()
+                        await login.get_by_role('button',name='Continue with Google' if en else 'Googleで続ける',exact=True).wait_for()
+                        # Opening the email option hides the Google button; both share one enabled state.
+                        google=login.locator('.k-cloud-login__provider')
                         country=login.locator('form select')
+                        # The saved residence is preselected; consent still has to be given explicitly.
+                        await expect(country).to_have_value('JP');await expect(google).to_be_disabled()
+                        await country.select_option('');await consent.check();await expect(google).to_be_disabled()
                         await country.select_option('JP');await expect(consent).not_to_be_checked()
                         assert await country.locator('option').evaluate_all('(nodes)=>nodes.map(node=>node.value)')==['','GB','JP']
                         await consent.check();await country.select_option('GB');await expect(consent).not_to_be_checked()
+                        await login.locator('.k-cloud-login__email summary').click()
                         email=login.locator('input[type=email]');await email.fill('fixture@example.test');await consent.check()
                         await expect(google).to_be_enabled();before=len(status_reads)
                         alternate='ja' if en else 'en'
                         await login.get_by_role('combobox',name='Language' if en else '表示言語',exact=True).select_option(alternate)
                         await expect(email).to_have_value('fixture@example.test');await expect(country).to_have_value('GB');await expect(consent).to_be_checked()
                         assert len(status_reads)==before and not posts
-                        await login.get_by_role('button',name='メールリンクを送る' if en else 'Send sign-in link',exact=True).click()
+                        await login.get_by_role('button',name='ログインリンクを送る' if en else 'Send sign-in link',exact=True).click()
                         await asyncio.wait_for(held.wait(),10)
                         await expect(email).to_be_disabled();await expect(country).to_be_disabled();await expect(consent).to_be_disabled()
                         await analytics.uncheck();await expect(analytics).not_to_be_checked()
@@ -113,15 +125,16 @@ async def main():
                         await login.get_by_role('button',name='Check sign-in status again' if en else 'ログイン状態を再確認',exact=True).click()
                         await expect(consent).to_be_enabled();await expect(consent).not_to_be_checked();await country.select_option('GB');await consent.check()
                         state['fail']=True
-                        await login.get_by_role('button',name='Send sign-in link' if en else 'メールリンクを送る',exact=True).click()
-                        await login.get_by_role('status').filter(has_text='Login could not be verified' if en else 'ログインを確認できません').wait_for()
+                        await login.get_by_role('button',name='Send sign-in link' if en else 'ログインリンクを送る',exact=True).click()
+                        # A failed login replaces the form with a recovery panel; the language switch returns with the form.
+                        await login.get_by_role('alert').filter(has_text='Login could not be verified' if en else '確認済みのGoogleアカウント').wait_for()
+                        assert len(posts)==2
+                        await login.get_by_role('button',name='Choose another way' if en else '別の方法を選ぶ',exact=True).click()
                         before=len(status_reads)
                         await login.get_by_role('combobox',name='Language' if en else '表示言語',exact=True).select_option(alternate)
-                        await login.get_by_role('status').filter(has_text='ログインを確認できません' if en else 'Login could not be verified').wait_for()
-                        assert len(status_reads)==before and len(posts)==2
                         await expect(email).to_have_value('fixture@example.test');await expect(country).to_have_value('GB')
                         await login.get_by_role('combobox',name='表示言語' if en else 'Language',exact=True).select_option(language)
-                        await login.get_by_role('status').filter(has_text='Login could not be verified' if en else 'ログインを確認できません').wait_for()
+                        await expect(email).to_have_value('fixture@example.test')
                         assert len(status_reads)==before
                         state['countries']=['JP'];await page.evaluate("window.dispatchEvent(new Event('online'))")
                         await expect(country.locator('option')).to_have_count(2)
@@ -144,7 +157,7 @@ async def main():
                         await expect(login).to_have_attribute('lang',language)
                         assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth')
                         await login.evaluate('(node)=>{node.scrollTop=0;}')
-                        bounds=await login.evaluate('node=>({top:node.getBoundingClientRect().top,bottom:node.getBoundingClientRect().bottom,brand:node.querySelector(".k-connect-screen__brand").getBoundingClientRect().top,height:innerHeight})')
+                        bounds=await login.evaluate('node=>({top:node.getBoundingClientRect().top,bottom:node.getBoundingClientRect().bottom,brand:node.querySelector(".k-cloud-login__head").getBoundingClientRect().top,height:innerHeight})')
                         assert bounds['top']<=bounds['brand']<bounds['bottom']<=bounds['height']+1, bounds
                         await page.screenshot(path=str(OUTPUT/f'login-{language}-{width}-{theme}.png'),full_page=True,animations='disabled')
                         footer=login.locator('.k-connect-screen__body > p').last

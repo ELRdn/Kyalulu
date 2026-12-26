@@ -35,6 +35,9 @@ PAGE_BYTES = 2_000_000
 ROW_BYTES = 50_000
 SYNC_IMAGE_BYTES = 1_000_000  # One verified image fits one bounded encrypted page.
 TTL = 3600
+# Round the durable download lease up by one minute. Valid retries retain
+# at least a full TTL after a read, without rewriting the lease on each page.
+DOWNLOAD_RENEWAL_INTERVAL = 60
 
 
 @contextmanager
@@ -226,7 +229,8 @@ class Transfers:
     def update_meta(self, db, value):
         db.execute("UPDATE meta SET payload=?", (self.store.encrypt(json.dumps(value)),))
 
-    def create(self, owner, *, direction, selected, revision, request_id=None, image_consent=False):
+    def create(self, owner, *, direction, selected, revision, request_id=None,
+               image_consent=False, upload_manifest=None):
         validate_selection(selected)
         directory = self.directory(owner)
         for file in directory.glob("*.db"):
@@ -245,8 +249,10 @@ class Transfers:
         transfer = str(uuid4())
         file = self.file(owner, transfer)
         with connection(file) as db:
+            # sqlite3 executescript does not start a transaction by itself.
+            # Commit the schema and initial receipt together in the outer scope.
             db.executescript(
-                "CREATE TABLE meta(payload TEXT); CREATE TABLE pages(seq INTEGER PRIMARY KEY,name TEXT,count INTEGER,hash TEXT,payload TEXT); CREATE INDEX page_table ON pages(name,seq); CREATE TABLE asset_index(id TEXT PRIMARY KEY,seq INTEGER);"
+                "BEGIN IMMEDIATE; CREATE TABLE meta(payload TEXT); CREATE TABLE pages(seq INTEGER PRIMARY KEY,name TEXT,count INTEGER,hash TEXT,payload TEXT); CREATE INDEX page_table ON pages(name,seq); CREATE TABLE asset_index(id TEXT PRIMARY KEY,seq INTEGER);"
             )
             value = dict(
                 direction=direction,
@@ -261,6 +267,8 @@ class Transfers:
                 result=None,
                 image_consent=image_consent,
             )
+            if upload_manifest is not None:
+                value["raw_size"], value["raw_sha256"] = upload_manifest
             db.execute("INSERT INTO meta VALUES(?)", (self.store.encrypt(json.dumps(value)),))
         return transfer
 
@@ -353,32 +361,27 @@ class Transfers:
                 return
             if index != meta["next"] or meta["ready"]:
                 raise CloudError("transfer_page_order", 409)
-            size = len(json.dumps(page, ensure_ascii=False).encode())
             capacity = self.store.entitlements(owner).storage_bytes
             if self.root == 'entity-transfers' and meta['direction'].startswith('app-download:'):
                 capacity = max(capacity, meta.get('download_size', 0))
-            if (
-                size > PAGE_BYTES
-                or meta["size"] + size > capacity * 2
-            ):
-                raise CloudError("transfer_too_large", 413)
-            db.execute(
-                "INSERT INTO pages VALUES(?,?,?,?,?)",
-                (
-                    index,
-                    page["table"],
-                    len(page["rows"]),
-                    hashed,
-                    self.store.encrypt(json.dumps(page)),
-                ),
-            )
-            for key in page.get("assets", {}):
-                db.execute("INSERT INTO asset_index VALUES(?,?)", (key, index))
-            meta["next"] += 1
-            meta["size"] += size
-            meta["chain"] = hashlib.sha256((meta["chain"] + hashed).encode()).hexdigest()
+            self._insert_page(db, meta, index, page, hashed, capacity)
             meta["expires"] = time.time() + TTL
             self.update_meta(db, meta)
+
+    def _insert_page(self, db, meta, index, page, hashed, capacity):
+        encoded = json.dumps(page, ensure_ascii=False)
+        size = len(encoded.encode())
+        if size > PAGE_BYTES or meta["size"] + size > capacity * 2:
+            raise CloudError("transfer_too_large", 413)
+        db.execute(
+            "INSERT INTO pages VALUES(?,?,?,?,?)",
+            (index, page["table"], len(page["rows"]), hashed, self.store.encrypt(encoded)),
+        )
+        for key in page.get("assets", {}):
+            db.execute("INSERT INTO asset_index VALUES(?,?)", (key, index))
+        meta["next"] += 1
+        meta["size"] += size
+        meta["chain"] = hashlib.sha256((meta["chain"] + hashed).encode()).hexdigest()
 
     def download(self, owner, path, selected):
         revision = self.sync.revision(owner)
@@ -386,11 +389,16 @@ class Transfers:
             owner, direction="download", selected=selected, revision=revision["revision"]
         )
         try:
-            for i, page in enumerate(snapshot_pages(path, selected, row_bytes=PAGE_BYTES - 512, include_assets=True)):
-                self.append(owner, transfer, i, page)
+            capacity = self.store.entitlements(owner).storage_bytes
             with connection(self.file(owner, transfer)) as db:
+                db.execute("BEGIN IMMEDIATE")
                 meta = self.meta(db)
+                if meta["ready"] or meta["next"]:
+                    raise CloudError("transfer_page_order", 409)
+                for index, page in enumerate(snapshot_pages(path, selected, row_bytes=PAGE_BYTES - 512, include_assets=True)):
+                    self._insert_page(db, meta, index, page, fingerprint(page), capacity)
                 meta["ready"] = True
+                meta["expires"] = time.time() + TTL + DOWNLOAD_RENEWAL_INTERVAL
                 self.update_meta(db, meta)
             return dict(transfer_id=transfer, pages=meta["next"], **revision)
         except BaseException:
@@ -400,21 +408,28 @@ class Transfers:
     def page(self, owner, transfer, index):
         if type(index) is not int or index < 0:
             raise CloudError("invalid_transfer_page")
-        meta = self.inspect(owner, transfer)
-        if meta["direction"] != "download" or not meta["ready"]:
-            raise CloudError("transfer_not_ready", 409)
+        file = self.file(owner, transfer)
         # Hold the control lock through the read so an erasure cannot race a stale page.
+        # It also serializes concurrent download renewals.
         with self.store.transaction() as control:
-            head = control.execute("SELECT revision,deleted FROM sync_heads WHERE owner=? AND id='workspace'", (owner,)).fetchone()
-            if (head[0] if head else 0) != meta["revision"] or (head and head[1]):
-                raise CloudError("transfer_source_changed_restart_download", 409)
-            with connection(self.file(owner, transfer)) as db:
+            if not file.exists():
+                raise CloudError("transfer_not_found", 404)
+            with connection(file) as db:
+                meta = self.meta(db)
+                if meta["direction"] != "download" or not meta["ready"]:
+                    raise CloudError("transfer_not_ready", 409)
+                head = control.execute("SELECT revision,deleted FROM sync_heads WHERE owner=? AND id='workspace'", (owner,)).fetchone()
+                if (head[0] if head else 0) != meta["revision"] or (head and head[1]):
+                    raise CloudError("transfer_source_changed_restart_download", 409)
                 row = db.execute("SELECT payload FROM pages WHERE seq=?", (index,)).fetchone()
-                meta["expires"] = time.time() + TTL
-                self.update_meta(db, meta)
-            if not row:
-                raise CloudError("transfer_page_not_found", 404)
-            return json.loads(self.store.decrypt(row[0]))
+                if not row:
+                    raise CloudError("transfer_page_not_found", 404)
+                page = json.loads(self.store.decrypt(row[0]))
+                now = time.time()
+                if meta["expires"] < now + TTL:
+                    meta["expires"] = now + TTL + DOWNLOAD_RENEWAL_INTERVAL
+                    self.update_meta(db, meta)
+                return page
 
     def snapshot(self, owner, transfer):
         file = self.file(owner, transfer)

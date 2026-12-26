@@ -9,7 +9,7 @@ import { useConfirm } from "../components/ui/Dialog";
 import CharacterCard from "../components/ui/CharacterCard";
 import CloudLogin from "../components/CloudLogin";
 import { useRuntimeAccess } from "../components/RuntimeGate";
-import { fetchBrowseCatalog, isCloudGuest } from "../lib/cloudGuest";
+import { isCloudGuest } from "../lib/cloudGuest";
 import { recommend } from "../lib/recommendations";
 import { useAdultContent } from "../lib/adult";
 import SessionRow from "../components/ui/SessionRow";
@@ -50,7 +50,7 @@ function GuestChats() {
   const [adult] = useAdultContent();
   useEffect(() => {
     let active = true;
-    fetchBrowseCatalog(true, adult).then(([c]) => { if (active) setCharacters(c); }).catch(() => { /* Suggestions are optional. */ });
+    fetchCharacters(adult).then(c => { if (active) setCharacters(c); }).catch(() => { /* Suggestions are optional. */ });
     return () => { active = false; };
   }, [adult]);
   return (
@@ -81,6 +81,7 @@ function MemberChats() {
     let active = true;
     setLoading(true);
     setLoadError(null);
+    setCatalogError(null);
     Promise.all([fetchSessions(), fetchWorlds()])
       .then(([s, w]) => {
         if (!active) return;
@@ -95,11 +96,13 @@ function MemberChats() {
     return () => { active = false; document.removeEventListener('visibilitychange', refresh); window.removeEventListener('online', refresh); };
   }, [retry]);
 
+  const suggestCharacters = !loading && !loadError && sessions.filter(session => session.count > 0).length < 2;
   useEffect(() => {
+    if (!suggestCharacters) return;
     let active = true; setCatalogError(null);
     fetchCharacters(adult).then(value => { if (active) setCharacters(value); }).catch(error => { if (active) setCatalogError({cause:error}); });
     return () => { active = false; };
-  }, [adult, retry]);
+  }, [adult, suggestCharacters]);
 
   const worldName = (id?: string | null) => worlds.find((w) => w.id === id)?.display_name;
 

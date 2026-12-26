@@ -231,6 +231,17 @@ it('runs paired matrices with alternating arm order, equal seeds, and the reques
   const exported=await deviceFetch('/api/benchmarks/'+id+'/export');expect(exported.headers.get('Content-Disposition')).toContain('benchmark.json');
   expect((await exported.json()).revision).toBeUndefined();expect(saveEntity).not.toHaveBeenCalled();
 });
+it('admits a benchmark while an idle benchmark list poll is in flight',async()=>{
+  fixture.paused=true;
+  const [poll,start]=await Promise.all([deviceFetch('/api/benchmarks'),post('/api/benchmarks',benchmark())]);
+  expect(poll.status).toBe(200);
+  expect(start.status,await start.clone().text()).toBe(202);
+  await vi.waitFor(()=>expect(fixture.release).not.toBeNull());
+  expect((await post('/api/benchmarks',benchmark({request_id:crypto.randomUUID()}))).status).toBe(409);
+  expect((await post('/api/benchmarks/'+id+'/cancel',{})).status).toBe(200);
+  expect((await finishedJob()).status).toBe('cancelled');
+  expect(fixture.calls).toBe(1);
+});
 it('keeps in-flight benchmark requests idempotent, normalizes UUID case, and cancels only the owned job',async()=>{
   fixture.paused=true;expect((await post('/api/benchmarks',benchmark())).status).toBe(202);await vi.waitFor(()=>expect(fixture.release).not.toBeNull());
   expect((await post('/api/benchmarks',benchmark())).status).toBe(200);

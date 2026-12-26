@@ -37,6 +37,36 @@ async def test_stored_context_conflict_compaction_and_replay(isolated):
         assert response.json()["user_id"] is not None
 
 
+async def test_session_listing_shares_identity_and_preserves_settings_fallback(isolated, monkeypatch):
+    from python.api import chat
+
+    await db.init_db()
+    with sqlite3.connect(db.DB_PATH) as con:
+        con.executemany("INSERT INTO chat_history(session_id,role,content) VALUES(?,'user',?)",
+                        [(sid, sid) for sid in ("one", "two", "global", "plain")])
+        con.executemany("INSERT INTO session_settings(session_id,character_id,world_id) VALUES(?,?,?)", [
+            ("one", "mocha_sfw", "world-one"), ("two", "mocha_sfw", "world-one"),
+            ("__global__", "mocha_sfw", "world-global"), ("plain", None, None),
+        ])
+    original = chat._session_identity
+    calls = []
+
+    def observe(settings):
+        calls.append(settings.session_id)
+        return original(settings)
+
+    monkeypatch.setattr(chat, "_session_identity", observe)
+    async with client() as c:
+        response = await c.get("/api/chat/sessions")
+        assert response.status_code == 200
+        sessions = {session["session_id"]: session for session in response.json()["sessions"]}
+    assert len(calls) == 3 and {"global", "plain"}.issubset(calls)
+    assert sessions["one"]["character_name"] == sessions["two"]["character_name"] == sessions["global"]["character_name"]
+    assert sessions["global"]["world_id"] == "world-global"
+    assert sessions["plain"]["character_name"] is None and sessions["plain"]["world_id"] is None
+    assert all(session["last_preview"] == sid for sid, session in sessions.items())
+
+
 async def test_chapter_arc_edits_sources_and_budget(isolated):
     await db.init_db()
     async with generations.transaction() as con:
@@ -69,6 +99,18 @@ async def test_chapter_arc_edits_sources_and_budget(isolated):
     fork = await conversation.context(branched["session_id"])
     assert any(s["method"] == "user_edited" and s["text"] == "corrected_chapter_marker" for s in fork["summaries"])
     assert max(fork["summaries"][0]["source_message_ids"]) > 220
+
+    arc = next(s for s in updated["summaries"] if s["kind"] == "arc")
+    revised = await conversation.edit_summary("long", arc["id"], "edited arc", arc["revision"])
+    chapter = next(s for s in revised["summaries"] if s["id"] == chapters[0]["id"])
+    latest = await conversation.edit_summary("long", chapter["id"], "another edit", chapter["revision"])
+    assert next(s for s in latest["summaries"] if s["id"] == arc["id"])["text"] == "edited arc"
+    async with generations.transaction() as con:
+        await conversation.invalidate(con, "long", 200)
+        await conversation.refresh(con, "long")
+    rebuilt = (await conversation.context("long"))["summaries"]
+    assert next(s for s in rebuilt if s["kind"] == "arc")["method"] == "extractive"
+    assert next(s for s in rebuilt if s["id"] == chapter["id"])["text"] == "another edit"
 
 
 async def test_new_world_scopes_pinned_legacy_and_explicit_sharing(isolated):

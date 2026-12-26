@@ -30,6 +30,85 @@ def client(app):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://cloud.test")
 
 
+async def test_static_release_cache_policy(isolated):
+    web = isolated / "built"
+    chunk = "_next/static/chunks/app/chats/page-12d624d4f851b009.js"
+    stylesheet = "_next/static/css/1b5d0134cc93cdf1.css"
+    stable = "_next/static/chunks/runtime.js"
+    vite = "assets/main-BCaWoXho.js"
+    vite_css = "assets/main-Cw0aS2uH.css"
+    portrait = "icons/mocha-1.png"
+    derivative = "icons/mocha-1-384.webp"
+    other_webp = "icons/other-384.webp"
+    for path in (chunk, stylesheet, stable, vite, vite_css, portrait, derivative, other_webp, "assets/runtime.js",
+                 "icons/icon-192.png", "index.html", "404.html", "sw.js"):
+        target = web / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("Example static response", encoding="utf-8")
+    app = create_app(replace(config(isolated), web_dist=web))
+    policy = "private, max-age=31536000, immutable"
+    async with client(app) as c:
+        for path, policy in ((chunk, policy), (stylesheet, policy),
+                             (vite, "public, max-age=31536000, immutable"),
+                             (vite_css, "public, max-age=31536000, immutable"),
+                             (portrait, "public, no-cache"), (derivative, "public, no-cache")):
+            response = await c.get("/" + path)
+            assert response.status_code == 200 and response.headers["cache-control"] == policy
+            validated = await c.get("/" + path, headers={"If-None-Match": response.headers["etag"]})
+            assert validated.status_code == 304 and validated.headers["cache-control"] == policy
+        for path in (stable, other_webp, "sw.js", "index.html", "assets/runtime.js", "icons/icon-192.png",
+                     "assets/missing-BCaWoXho.js", "_next/static/chunks/missing-12d624d4f851b009.js"):
+            response = await c.get("/" + path)
+            assert "no-store" in response.headers["cache-control"]
+        assert (await c.get("/api/mobile/status")).headers["cache-control"] == "no-store"
+
+
+async def test_official_character_link_reads_one_public_card(isolated, monkeypatch):
+    from python.cloud import public_pages
+
+    directory = isolated / "official"
+    directory.mkdir()
+    monkeypatch.setattr(public_pages, "CHAR_DIR", directory)
+    public = directory / "mocha.yaml"
+    public.write_text(
+        "id: mocha\nofficial: true\nnsfw: false\ndisplay_name: Mocha\nnotes: INTERNAL\n"
+        "intro: Hello\nalternate_greetings: [Welcome]\nrecommended_generation: {temperature: 0.65, top_p: 0.8}\n",
+        encoding="utf-8",
+    )
+    (directory / "hidden.yaml").write_text("id: hidden\nofficial: true\nnsfw: true\n", encoding="utf-8")
+    (directory / "private.yaml").write_text("id: private\nofficial: false\nnsfw: false\n", encoding="utf-8")
+    app = hosted(isolated)
+    async with client(app) as c:
+        c.cookies.set(SESSION_COOKIE, "expired-fixture")
+        response = await c.get("/api/cloud/public/characters/mocha")
+        assert response.status_code == 200
+        assert response.json() == {"id": "mocha", "display_name": "Mocha", "description": None,
+                                   "portrait_url": None, "hook": None}
+        assert response.headers["cache-control"] == "public, no-cache"
+        tag = response.headers["etag"]
+        validated = await c.get("/api/cloud/public/characters/mocha", headers={"If-None-Match": tag})
+        assert validated.status_code == 304
+        assert validated.content == b""
+        assert validated.headers["etag"] == tag
+        assert validated.headers["cache-control"] == "public, no-cache"
+        opening = await c.get("/api/cloud/public/characters/mocha?opening=true")
+        assert opening.json() == {**response.json(), "opening": {
+            "id": "mocha", "intro": "Hello", "alternate_greetings": ["Welcome"],
+            "recommended_generation": {"temperature": 0.65},
+        }}
+        assert opening.headers["cache-control"] == "public, no-cache"
+        assert opening.headers["etag"] != tag
+        changed_variant = await c.get("/api/cloud/public/characters/mocha?opening=true", headers={"If-None-Match": tag})
+        assert changed_variant.status_code == 200
+        for name in ("hidden", "private", "missing", "lib_unused"):
+            assert (await c.get("/api/cloud/public/characters/" + name + "?opening=true")).status_code == 404
+        public.write_text("id: mocha\nofficial: true\nnsfw: true\n", encoding="utf-8")
+        unavailable = await c.get("/api/cloud/public/characters/mocha", headers={"If-None-Match": tag})
+        assert unavailable.status_code == 404
+        assert unavailable.headers.get("etag") is None
+    assert not (app.state.store.config.root / "tenants").exists()
+
+
 async def test_guest_catalog_is_sfw_and_never_opens_private_storage(isolated, monkeypatch):
     from python.core import prompt_compiler
     app = hosted(isolated)
