@@ -83,7 +83,7 @@
   --text-dim: var(--text-muted);
   --accent: var(--accent-primary);
   --accent-text: var(--text-on-accent);
-  --accent-hover: #7B6CF0;
+  --accent-hover: #705FE4;
   --user-bg: var(--accent-fill);
   --user-text: var(--text-on-accent);
   --assistant-bg: var(--bg-surface);
@@ -136,6 +136,16 @@ select option { background: var(--bg-surface); color: var(--text-primary); }
 input::placeholder, textarea::placeholder { color: var(--text-muted); }
 
 button { font-family: inherit; }
+:where(a, button, input, textarea, select) { -webkit-tap-highlight-color: rgb(191 167 255 / 16%); }
+:where(input, textarea) { caret-color: var(--accent-primary); }
+.k-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
 a { color: var(--accent-primary); }
 
 :focus-visible {
@@ -152,11 +162,10 @@ a { color: var(--accent-primary); }
   }
 }
 
-/* --- Motion: soft page entrance, and respect reduced-motion preferences --- */
-.k-page { animation: k-page-in 0.36s var(--ease-kyalulu) both; }
-@keyframes k-page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+/* Keep controls stationary and readable while switching tabs. */
+@media (prefers-reduced-motion: no-preference) {
+  .k-page { animation: k-page-in .22s var(--ease-kyalulu); }
+  @keyframes k-page-in { from { opacity: .64; } }
 }
 ::selection { background: rgba(191, 167, 255, 0.45); }
 

@@ -81,6 +81,11 @@ async def test_official_character_link_reads_one_public_card(isolated, monkeypat
             "recommended_generation": {"temperature": 0.65},
         }}
         assert opening.headers["cache-control"] == "no-store"
+        public.write_text(public.read_text(encoding="utf-8") +
+                          "opening_replies: ['  Hello  there ', 42, '', 'Tea?', 'Hi', 'Extra']\n", encoding="utf-8")
+        with_replies = await c.get("/api/cloud/public/characters/mocha?opening=true")
+        assert with_replies.json() == {**opening.json(), "opening_replies": ["Hello there", "Tea?", "Hi"]}
+        assert (await c.get("/api/cloud/public/characters/mocha")).json() == response.json()
         for name in ("hidden", "private", "missing", "lib_unused"):
             assert (await c.get("/api/cloud/public/characters/" + name + "?opening=true")).status_code == 404
         public.write_text("id: mocha\nofficial: true\nnsfw: true\n", encoding="utf-8")

@@ -20,6 +20,14 @@ it.each(['Web Locks are required for on-device generation','A generation is alre
 });
 
 describe("friendlyError", () => {
+  it.each([
+    ['generation_rate_limited', '短時間に送れる', 'message limit'],
+    ['quote_rate_limited', '見積もり', 'cost estimates'],
+    ['generation_queue_full', '混み合っています', 'queue is full'],
+  ])('explains temporary service limits without assuming a delivery or charge: %s', (code, ja, en) => {
+    expect(friendlyError(Error(code), 'ja')).toEqual({ message: expect.stringContaining(ja) });
+    expect(friendlyError(code, 'en')).toEqual({ message: expect.stringContaining(en) });
+  });
   it.each(['provider_rate_limited', 'HTTP 429', Object.assign(Error('Too Many Requests'), { status: 429 })])('explains upstream rate limiting with manual retry or model selection: %s', raw => {
     const result = friendlyError(raw);
     expect(result.message).toContain('提供元の利用制限');

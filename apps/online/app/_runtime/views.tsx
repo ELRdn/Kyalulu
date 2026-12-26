@@ -3,8 +3,27 @@ import AdminPage from '../../../web/src/components/AdminPage';
 import { useDeviceOwner, useExecutionTarget } from '../../../web/src/lib/appContext';
 import type { CharacterOpening } from '../../../web/src/lib/characterHandoff';
 import { chatModule } from './chatRouteModules';
+import { homeModule, discoverModule, characterModule } from './browseRouteModules';
 
 const DeferredChat = lazy(chatModule.load);
+const DeferredHome = lazy(homeModule.load);
+const DeferredDiscover = lazy(discoverModule.load);
+const DeferredCharacter = lazy(characterModule.load);
+
+function HomeView() {
+  const [View] = useState(() => homeModule.current() ?? DeferredHome);
+  return <View />;
+}
+
+function DiscoverView() {
+  const [View] = useState(() => discoverModule.current() ?? DeferredDiscover);
+  return <View />;
+}
+
+function CharacterView({ opening, pending }: { opening?: CharacterOpening; pending?: ReactNode }) {
+  const [View] = useState(() => characterModule.current() ?? DeferredCharacter);
+  return <View opening={opening} loadingPreview={pending} />;
+}
 
 function ChatView() {
   // Keep the selected component type for the life of this conversation view.
@@ -14,10 +33,10 @@ function ChatView() {
 
 const Profile = lazy(() => import('../../../web/src/pages/Profile'));
 const views = {
-  '/': lazy(() => import('../../../web/src/pages/Home')),
+  '/': HomeView,
   '/login': () => null, // CloudRouteChoice renders sign-in or restores the validated return path.
-  '/characters/:characterId': lazy(() => import('../../../web/src/pages/CharacterEntry')),
-  '/discover': lazy(() => import('../../../web/src/pages/Discover')),
+  '/characters/:characterId': CharacterView,
+  '/discover': DiscoverView,
   '/published': lazy(() => import('../../../web/src/pages/Published')),
   '/published/:publicationId': lazy(() => import('../../../web/src/pages/Published').then(module => ({ default: module.PublishedDetail }))),
   '/works/:workId': lazy(() => import('../../../web/src/pages/PublicWork')),
@@ -46,7 +65,7 @@ export function ScreenView({ path, opening, pending }: { path: ScreenPath; openi
   const administrative = path === '/studio' || path === '/status' ||
     (path.startsWith('/research') && target !== 'device');
   const content = <Suspense fallback={pending ?? <div className="k-page" aria-busy="true" />}>
-    <View key={owner} opening={opening} />
+    <View key={owner} opening={opening} pending={pending} />
   </Suspense>;
   return administrative ? <AdminPage>{content}</AdminPage> : content;
 }

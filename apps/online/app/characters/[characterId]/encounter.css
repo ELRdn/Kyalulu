@@ -1,0 +1,50 @@
+/* The server-rendered entry shares its cover and composer geometry with the interactive profile. */
+.online-encounter .k-shell__search { text-decoration: none; }
+.online-encounter__loading { min-height: 64px; margin-top: auto; display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-secondary); }
+.online-encounter__loading::before { content: ''; width: 14px; height: 14px; border: 2px solid var(--border-strong); border-top-color: var(--accent-primary); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .online-encounter__loading::before { animation: online-wait-turn .75s linear infinite; }
+}
+.online-encounter__initial { font-size: 64px; font-weight: 700; color: var(--accent-primary); }
+.online-encounter .k-plot-profile-link { justify-self: start; margin-left: 0; min-height: 44px; text-decoration: none; font-size: 14px; }
+.online-encounter .k-plot-profile-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.online-encounter__scene {
+  display: flex;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 400;
+  font-style: italic;
+  line-height: 1.7;
+}
+.online-encounter__scene svg { flex: none; margin-top: 4px; }
+.online-encounter__speech { display: grid; gap: 6px; justify-items: start; }
+.online-encounter__speech > span { font-size: 12px; color: var(--text-secondary); }
+.online-encounter__speech p {
+  white-space: pre-wrap;
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1.7;
+  max-width: min(95%, 36em);
+  padding: 12px 16px;
+  border-radius: 4px 16px 16px;
+  background: var(--bg-surface);
+}
+.online-encounter__speech em { color: var(--text-secondary); }
+.online-encounter .k-plot-cta :is(p, [role=status]:not(:empty)) { margin-top: 10px; font-size: 13px; color: var(--text-secondary); }
+.online-encounter .k-plot-cta [role=alert] { color: var(--danger); }
+.online-encounter .k-plot-cta form[aria-busy=true] .k-plot-cta__main { cursor: progress; }
+.online-encounter__retry button {
+  margin-top: 10px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-soft);
+  color: var(--accent-primary);
+  font-size: 14px;
+  cursor: pointer;
+}
+@media (max-width: 959px) and (max-height: 620px) {
+  .online-encounter__speech p { max-width: 100%; padding: 10px 12px; font-size: 15px; line-height: 1.5; }
+}

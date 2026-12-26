@@ -33,10 +33,12 @@ export default function Avatar({
   const initial = name.trim().charAt(0).toUpperCase() || "?";
   // Bundled art is local; runtime portraits still use the encrypted media transport.
   const showMascot = !src && mascot;
-  const image = src || (showMascot ? `${import.meta.env.BASE_URL}mascot/v2/face-default.webp` : null);
+  const scene = !src && !showMascot && seed === 'librarian_sfw';
+  const image = src || (showMascot ? `${import.meta.env.BASE_URL}mascot/v2/face-default.webp`
+    : scene ? `${import.meta.env.BASE_URL}scenes/library-dusk.webp` : null);
   return (
     <span className={`k-avatar k-avatar--${size} ${image ? "k-avatar--image" : ""} ${showMascot ? "k-avatar--mascot" : ""}`} style={image ? undefined : { background: gradientFor(seed ?? name) }} aria-hidden="true">
-      {image ? (showMascot ? <img src={image} alt="" loading="lazy" decoding="async" /> : <RuntimeImage src={image} alt="" loading="lazy" />) : <span className="k-avatar__initial">{initial}</span>}
+      {image ? (showMascot || scene ? <img className={scene ? 'k-scene-art' : undefined} src={image} alt="" loading="lazy" decoding="async" /> : <RuntimeImage src={image} alt="" loading="lazy" />) : <span className="k-avatar__initial">{initial}</span>}
     </span>
   );
 }

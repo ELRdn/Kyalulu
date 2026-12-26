@@ -1,8 +1,13 @@
-import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import type { ComponentType, ReactNode } from "react";
 import "./ui.css";
 
+export type NavigationLink = ComponentType<{
+  to: string; className: string; children: ReactNode;
+  title?: string; 'aria-label': string; 'aria-current'?: 'page';
+}>;
+
 export default function NavItem({
+  link: Link,
   to,
   icon,
   label,
@@ -11,6 +16,7 @@ export default function NavItem({
   badge,
   active,
 }: {
+  link: NavigationLink;
   to: string;
   icon: ReactNode;
   label: string;

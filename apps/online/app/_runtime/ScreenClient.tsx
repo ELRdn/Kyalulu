@@ -8,6 +8,7 @@ import { OpeningPanel, useOpeningOwner } from '../chats/OpeningPanel';
 import type { CharacterOpening } from '../../../web/src/lib/characterHandoff';
 import type { ScreenPath } from './views';
 import { runtimeModule } from './chatRouteModules';
+import { preloadBrowseRoute } from './browseRouteModules';
 
 const DeferredRuntime = dynamic(runtimeModule.load, { ssr: false });
 
@@ -16,6 +17,7 @@ export function ScreenClient({ path, preview, pending, opening, english }: {
 }) {
   // Choose once per mount so becoming warm cannot remount a live runtime.
   const [Runtime] = useState(() => runtimeModule.current() ?? DeferredRuntime);
+  useEffect(() => preloadBrowseRoute(path), [path]);
   const [ready, setReady] = useState(false);
   const params = useParams<{ sessionId?: string }>();
   const sessionId = path === '/chats/:sessionId' ? params.sessionId ?? '' : '';
@@ -50,5 +52,6 @@ export function ScreenClient({ path, preview, pending, opening, english }: {
     return () => window.removeEventListener('pageshow', recheck);
   }, [preview]);
   if (openingActive) return <OpeningPanel sessionId={sessionId} english={english === true} />;
-  return <>{!ready && (preview ?? pending)}<Runtime path={path} opening={opening} pending={pending} onReady={setReady} /></>;
+  return <>{!ready && (preview ?? pending)}<Runtime path={path} opening={opening} pending={pending}
+    gatePreview={preview} onReady={setReady} /></>;
 }

@@ -15,7 +15,6 @@ import { connectionScope } from '../../../web/src/lib/remoteStore';
 import { onlineRouteGroup } from '../../../web/src/lib/onlineRoutes';
 import { legacyPath } from '../../../web/src/lib/legacyPath';
 import { ScreenView, type ScreenPath } from './views';
-import '../../../web/src/index.css';
 
 const RemoteRuntime = lazy(async () => {
   const { default: RemoteSetup, RemoteBanner } = await import('../../../web/src/components/RemoteSetup');
@@ -35,8 +34,8 @@ function onFragmentChange(listener: () => void) {
   };
 }
 
-export default function Runtime({ path, opening, pending, onReady }: {
-  path: ScreenPath; opening?: CharacterOpening; pending: ReactNode; onReady: (ready: boolean) => void;
+export default function Runtime({ path, opening, pending, gatePreview, onReady }: {
+  path: ScreenPath; opening?: CharacterOpening; pending: ReactNode; gatePreview?: ReactNode; onReady: (ready: boolean) => void;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -71,7 +70,10 @@ export default function Runtime({ path, opening, pending, onReady }: {
       const url = new URL(href(to), location.href);
       const target = url.pathname + url.search + url.hash;
       if (url.origin !== location.origin) throw new Error('Expected a same-origin app route');
-      if (url.pathname === location.pathname && url.search === location.search && (replace || url.hash !== location.hash)) {
+      if (path === '/discover' && url.pathname === location.pathname && replace && state == null) {
+        // Filters only change client state. Next's native History API integration updates useSearchParams.
+        history.replaceState(null, '', target);
+      } else if (url.pathname === location.pathname && url.search === location.search && (replace || url.hash !== location.hash)) {
         if (replace) history.replaceState({ ...history.state, usr: state }, '', target);
         else history.pushState({ ...history.state, usr: state }, '', target);
         refresh(value => value + 1);
@@ -100,7 +102,7 @@ export default function Runtime({ path, opening, pending, onReady }: {
   }, [router, path]);
 
   if (!ready || target === 'device' || target === 'local') return null;
-  const runtime = <RuntimeGate pending={pending}><Routes><Route element={<AppShell />}>
+  const runtime = <RuntimeGate pending={gatePreview ?? pending}><Routes><Route element={<AppShell />}>
     <Route path={path} element={<ScreenView path={path} opening={opening} pending={pending} />} />
   </Route></Routes></RuntimeGate>;
   return <Router navigator={navigator} location={{

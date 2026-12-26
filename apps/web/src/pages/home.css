@@ -1,0 +1,225 @@
+/* The whole scene is a link. Swiping never starts a conversation. */
+.k-page.k-page--home {
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.k-home-today {
+  --scene-height: clamp(264px, 24vw, 338px);
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  height: var(--scene-height);
+  border-radius: 22px;
+  background-color: var(--bg-surface);
+  overflow: hidden;
+}
+.k-home-today.k-skeleton-card { aspect-ratio: auto; width: 100%; }
+.k-home-hero {
+  height: 100%;
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.k-home-hero::-webkit-scrollbar { display: none; }
+.k-home-hero__cta {
+  position: relative;
+  isolation: isolate;
+  flex: 0 0 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 clamp(28px, 3.5vw, 52px);
+  overflow: hidden;
+  text-decoration: none;
+  color: #fff;
+  background: #211b30;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  -webkit-tap-highlight-color: transparent;
+}
+.k-home-hero__cta:focus-visible { outline-offset: -4px; border-radius: 22px; }
+.k-home-hero__art {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 37%;
+  display: grid;
+  overflow: hidden;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  mask-image: linear-gradient(to right, transparent, #000 42%);
+}
+.k-home-hero__art:has(.k-scene-art) { left: 0; mask-image: none; }
+.k-home-hero__art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(16 12 27 / 80%) 0%, transparent 63%);
+}
+.k-home-hero__art:has(.k-scene-art)::after {
+  background: linear-gradient(90deg, rgb(16 12 27 / 92%), rgb(16 12 27 / 66%) 34%, transparent 65%);
+}
+.k-home-hero__art .k-media-card__img { object-position: 50% 18%; }
+/* Crop the wide banner around each bundled portrait's eyes. */
+.k-home-hero__art img[src$="/icons/mocha-1.png"] { object-position: 50% 23%; }
+.k-home-hero__art img[src$="/icons/rei-senpai.png"] { object-position: 50% 33%; }
+.k-home-hero__art .k-scene-art { object-position: 60% 52%; }
+.k-home-hero__info { max-width: 46%; display: grid; justify-items: start; gap: 10px; }
+.k-home-hero__name, .k-home-hero__hook {
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+}
+.k-home-hero__name { font-size: clamp(28px, 2.65vw, 40px); line-height: 1.25; letter-spacing: -.02em; }
+.k-home-hero__hook { font-size: 16px; line-height: 1.65; color: #f1ecfb; font-weight: 500; text-wrap: pretty; word-break: auto-phrase; }
+.k-home-hero__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 14px;
+  min-height: 46px;
+  padding: 0 23px;
+  background: var(--accent-primary);
+  color: #21142f;
+  border-radius: var(--radius-pill);
+  font-size: 15px;
+  font-weight: 700;
+  transition: background-color .15s, transform .15s var(--ease-kyalulu);
+}
+.k-home-pager {
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  background: rgb(16 12 27 / 78%);
+  border-radius: var(--radius-pill);
+  color: white;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.k-home-pager__total { color: #d5cfdf; font-weight: 500; }
+.k-home-pager button {
+  color: inherit;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.k-home-pager button:active { background: rgb(255 255 255 / 18%); }
+.k-section.k-home-feed { gap: 10px; }
+.k-home-feed .k-section__title { font-size: 21px; }
+.k-home-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 0 8px;
+  min-height: 44px;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 12px;
+}
+.k-home-saved[aria-pressed="true"] { color: var(--accent-primary); }
+.k-home-empty { color: var(--text-secondary); line-height: 1.65; font-size: 15px; }
+.k-home-empty a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  color: var(--accent-primary);
+  text-decoration: none;
+  font-weight: 600;
+}
+.k-home-empty a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.k-home-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: #221d30;
+  color: #e3d6ff;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.k-home-more span { display: flex; align-items: center; gap: 7px; }
+.k-home-more img { width: min(85%, 172px); height: auto; }
+@media (min-width: 768px) {
+  .k-home-feed .k-grid:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1000px) {
+  .k-home-feed .k-grid:has(> :nth-child(4):last-child) .k-media-card__art { aspect-ratio: 1; }
+}
+@media (max-width: 767px) {
+  .k-page.k-page--home { padding: 4px 16px 32px; gap: 12px; }
+  .k-home-today { --scene-height: clamp(260px, 69vw, 336px); border-radius: 18px; }
+  .k-home-hero__cta { align-items: flex-end; padding: 16px; }
+  .k-home-hero__art { left: 0; mask-image: none; }
+  .k-home-hero__art::after {
+    background:
+      linear-gradient(20deg, rgb(12 8 22 / 90%) 10%, rgb(12 8 22 / 71%) 45%, transparent 64%),
+      linear-gradient(0deg, rgb(12 8 22 / 86%), rgb(12 8 22 / 45%) 37%, transparent 69%);
+  }
+  .k-home-hero__art:has(.k-scene-art)::after {
+    background: linear-gradient(0deg, rgb(12 8 22 / 95%), rgb(12 8 22 / 71%) 41%, transparent 82%);
+  }
+  .k-home-hero__art .k-media-card__img { object-position: 50% 28%; }
+  .k-home-hero__art img[src$="/icons/mocha-1.png"] { object-position: 50% 34%; }
+  .k-home-hero__art img[src$="/icons/rei-senpai.png"] { object-position: 50% 44%; }
+  .k-home-hero__art .k-scene-art { object-position: 72% 55%; }
+  .k-home-hero__info { max-width: 100%; gap: 5px; }
+  .k-home-hero__name { font-size: 24px; text-shadow: 0 1px 6px rgb(18 10 34 / 42%); }
+  .k-home-hero__hook { font-size: 14px; line-height: 1.5; }
+  .k-home-hero__cta:not(:has(.k-scene-art)) .k-home-hero__hook { max-width: min(100%, 300px); }
+  .k-home-hero__action { margin-top: 9px; padding: 0 17px; font-size: 14px; min-height: 44px; }
+  .k-home-pager { right: 8px; bottom: 16px; font-size: 12px; background: transparent; }
+  .k-home-pager button { background: none; }
+  .k-section.k-home-feed { gap: 6px; }
+  .k-home-feed .k-section__title { font-size: 17px; }
+  .k-home-feed .k-grid { gap: 16px 12px; }
+  .k-home-saved { padding-inline: 5px 0; font-size: 13px; gap: 4px; }
+  .k-home-more { font-size: 13px; padding: 10px; }
+  .k-home-more img { width: min(85%, 120px); }
+  .k-home-feed .k-char-card .k-media-card__hook { -webkit-line-clamp: 3; }
+  .k-home-feed .k-char-card .k-media-card__title { font-size: clamp(13px, 4vw, 15px); }
+}
+@media (max-width: 360px) {
+  .k-home-hero__art img[src$="/icons/rei-senpai.png"] { object-position: 50% 49%; }
+  .k-home-hero__action { padding: 0 12px; gap: 6px; }
+  .k-home-hero__name { font-size: 21px; }
+  .k-home-pager { right: 4px; }
+  .k-home-saved { font-size: 12px; }
+  .k-home-feed .k-section__title { font-size: 16px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .k-home-hero { scroll-behavior: smooth; }
+  .k-home-hero__cta:active .k-home-hero__action { transform: scale(.96); }
+  .k-home-hero__art .k-media-card__img, .k-home-more img { transition: transform .45s var(--ease-kyalulu); }
+}
+@media (hover: hover) {
+  .k-home-hero__cta:hover .k-home-hero__action { background: #d3c2ff; }
+  .k-home-pager button:hover { background: rgb(255 255 255 / 14%); }
+  .k-home-saved:hover { color: var(--accent-primary); }
+  .k-home-more:hover { background: #2b243c; }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .k-home-hero__cta:hover .k-media-card__img { transform: scale(1.025); }
+  .k-home-more:hover img { transform: translateY(-5px) rotate(-3deg); }
+}

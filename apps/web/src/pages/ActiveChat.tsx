@@ -235,6 +235,8 @@ function ActiveChatSession() {
   const [debugLoading, setDebugLoading] = useState(false);
   const [debugError, setDebugError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
   const settingsLoadedRef = useRef(false);
   const savedSettingsRef = useRef<string | null>(null);
   const autoSaveTimer = useRef<number | null>(null);
@@ -243,7 +245,8 @@ function ActiveChatSession() {
   const mountedRef = useRef(true);
   const [settingsReady, setSettingsReady] = useState(false);
   const [historyReady, setHistoryReady] = useState(false);
-  const tutorial = useFirstChatTutorial(settingsReady && historyReady && !historyPage?.previous && !messages.some(message => message.role === 'user'));
+  const roomForGuide = useMediaQuery('(min-height: 561px)');
+  const tutorial = useFirstChatTutorial(roomForGuide && settingsReady && historyReady && !historyPage?.previous && !messages.some(message => message.role === 'user'));
   const tutorialRef = useRef<HTMLElement>(null);
   const tutorialButtonRef = useRef<HTMLButtonElement>(null);
   const failedSend = useRef<unknown>(null);
@@ -271,7 +274,6 @@ function ActiveChatSession() {
     tutorial.dismiss(receipt);
     tutorialButtonRef.current?.focus({ preventScroll: true });
   };
-  useEffect(() => { if (suggestions && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [suggestions]);
   const stopRef = useRef<(() => void) | null>(null);
   const dispatchedRef = useRef(false);
   const generationIdRef = useRef<string | null>(null);
@@ -698,9 +700,24 @@ function ActiveChatSession() {
     return () => window.clearTimeout(t);
   }, [characterId, personaId, worldId, systemPrompt, studioOpen, libraryBinding]);
 
+  // A streaming reply must not pull someone away from the passage they're reading.
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages]);
+    followLatest.current = true;
+    setAwayFromLatest(false);
+  }, [sessionId, historyPage?.start]);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list && followLatest.current) list.scrollTop = list.scrollHeight;
+  }, [messages, suggestions, historyReady]);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) list.scrollTop = list.scrollHeight;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [sessionId]);
 
   // アンマウント時に進行中のストリームを中断
   useEffect(() => {
@@ -1010,6 +1027,10 @@ function ActiveChatSession() {
     ? 'The conversation changed before sending. Reload to review it. Your draft is saved.'
     : '送信前に会話が更新されました。再読み込みして内容を確認してください。下書きは保存されています。' }
     : error ? friendlyError(error, language) : null;
+  const guideVisible = tutorial.open && (roomForGuide || tutorialFocusRequest > 0)
+    && !visualNovel && !quote && !streaming && !recovery.unresolved && !friendly;
+  const needsDeviceModel = executionTarget() === 'device' && !modelsLoading && !modelsFailed
+    && !models.some(model => model.available !== false);
   const knownSessions = sessions.filter((s) => s.count > 0 || s.session_id === "default" || s.session_id === sessionId);
   const railNeedle = railQuery.trim().toLowerCase();
   const railSessions = railNeedle ? knownSessions.filter((s) => `${sessionTitle(s, 'ja')} ${sessionTitle(s, 'en')} ${cleanPreview(s.last_preview, 300)}`.toLowerCase().includes(railNeedle)) : knownSessions;
@@ -1018,7 +1039,9 @@ function ActiveChatSession() {
   const worldNameOf = (id?: string | null) => worlds.find((w) => w.id === id)?.display_name;
   const canRegenerate = !!capabilities?.features.regenerate && !mutationLocked && !historyLoading && !historyPage?.next && messages.at(-1)?.role === "assistant" && !!messages.at(-1)?.id && messages.at(-2)?.role === "user";
   const chatStatus = !online ? (en ? 'Waiting for connection' : '接続待ち') : quote ? (en ? 'Waiting for storage and training consent' : '保存・学習利用への同意待ち') : streaming ? (en ? 'thinking…' : '考えごとをしている…') : recovery.unresolved ? (en ? 'Checking the send result…' : '送信結果を確認中…')
-    : settingsReady && historyReady && modelAvailable ? (en ? 'here with you' : 'そばにいる') : (en ? 'Preparing conversation…' : '会話を準備中…');
+    : !settingsReady || !historyReady || modelsLoading ? (en ? 'Preparing conversation…' : '会話を準備中…')
+    : modelAvailable ? (en ? 'here with you' : 'そばにいる')
+    : modelsFailed || modelId ? (en ? 'Model unavailable' : '会話エンジンを利用できません') : (en ? 'Choose a model' : '会話エンジン未選択');
   // 11: off detaches the character from this conversation; the id is kept so it can be turned back on.
   const plainKey = `kyalulu-plain-character:${sessionId}`;
   let plainSaved: string | null = null;
@@ -1044,8 +1067,13 @@ function ActiveChatSession() {
       <section className="k-context-group">
         <h3>{en ? 'Conversation engine' : '会話エンジン'}</h3>
         <div className="k-chat-model-choice">
-          <ModelSelector compact models={modelChoices} value={modelId} onChange={setModelId} disabled={!capabilities}
-            loading={modelsLoading} error={modelsFailed ? (en ? 'Could not load the engine list. Reload it.' : '会話エンジン一覧の取得に失敗しました。再読込してください。') : ''} />
+          {needsDeviceModel ? <>
+            <p>{en ? 'Prepare a model on this device before sending. You can check its size before downloading.' : '端末に会話モデルを準備すると送信できます。ダウンロード前に容量を確認できます。'}</p>
+            <Link className="k-text-link" to="/profile/devices#device-models">
+              {en ? 'View on-device models' : '端末用のモデルを見る'}<Icon name="chevron" size={16} />
+            </Link>
+          </> : <ModelSelector compact models={modelChoices} value={modelId} onChange={setModelId} disabled={!capabilities}
+            loading={modelsLoading} error={modelsFailed ? (en ? 'Could not load the engine list. Reload it.' : '会話エンジン一覧の取得に失敗しました。再読込してください。') : ''} />}
           {modelsFailed && <Button variant="ghost" size="sm" onClick={reloadModels}>{en ? 'Reload models' : 'モデルを再読込'}</Button>}
         </div>
       </section>
@@ -1094,7 +1122,7 @@ function ActiveChatSession() {
       settings={{ personaId, personas, worldId, worlds, systemPrompt, setPersonaId, setWorldId, setSystemPrompt, settingsReady, streaming: mutationLocked, models: modelChoices, modelId, setModelId, modelsReady: !!capabilities }}
       tools={<>
         <div className="k-context-tools">
-          <button ref={tutorialButtonRef} type="button" className="k-chip" aria-expanded={tutorial.open}
+          <button ref={tutorialButtonRef} type="button" className="k-chip" aria-expanded={guideVisible}
             onClick={() => { tutorial.reopen(); setTutorialFocusRequest(value => value + 1); if (!panelDocked) ctxPanel.setOpen(false); }}>{en ? 'First chat guide' : '初トークの案内'}</button>
           <button type="button" className="k-chip" aria-pressed={visualNovel} onClick={() => { setVisualNovel(value => !value); if (!panelDocked) ctxPanel.setOpen(false); }}>{visualNovel ? (en ? 'Show chat history' : '会話履歴を表示') : (en ? 'Visual novel' : 'VN表示')}</button>
           <button type="button" className="k-chip" aria-pressed={portableOpen === true} onClick={() => { setPortableOpen((v) => !v); if (!panelDocked) ctxPanel.setOpen(false); }}>{en ? 'Character & preset' : 'キャラ・プリセット'}</button>
@@ -1199,12 +1227,14 @@ function ActiveChatSession() {
 
       {/* 中央: 会話 */}
       <div className={`k-chat-main ${visualNovel ? 'is-vn' : ''}`}>
+        <h1 className="k-visually-hidden">{headerName}</h1>
         <AdBanner/>
         <div className="k-chat-header">
           <Link to="/chats" className="k-chat-header__back" aria-label={en ? 'Back to chats' : 'チャット一覧へ戻る'}>
             <Icon name="back" size={18} />
           </Link>
-          <button type="button" className="k-chat-header__who" onClick={() => ctxPanel.setOpen(!ctxPanel.open)} aria-label={en ? `Show information for ${headerName}` : `${headerName}の情報を表示`}>
+          <button type="button" className="k-chat-header__who" onClick={() => ctxPanel.setOpen(!ctxPanel.open)}
+            aria-expanded={ctxPanel.open} title={en ? `Show information for ${headerName}` : `${headerName}の情報を表示`}>
             <span className="k-chat-header__avatar">
               <Avatar name={headerName} seed={characterId ?? sessionId} size="md" src={portrait} mascot={!hasCharacter} />
             </span>
@@ -1214,6 +1244,11 @@ function ActiveChatSession() {
             </span>
           </button>
           <div className="k-chat-header__actions">
+            {historyPage && !historyPage.previous && !historyPage.next && !streaming && !recovery.unresolved &&
+              <IconButton label={en ? 'Reload conversation' : '会話を再読み込み'}
+                disabled={historyLoading || mutationLocked || editingIdx !== null} onClick={() => void loadHistory(sessionId)}>
+                <Icon name="refresh" size={18} />
+              </IconButton>}
             {researcher && (
               <IconButton label={en ? 'Advanced settings (Studio)' : '詳細設定（Studio）'} active={studioOpen} onClick={() => setStudioOpen((v) => !v)}>
                 <Icon name="settings" size={17} />
@@ -1232,8 +1267,16 @@ function ActiveChatSession() {
           </div>
         </div>
 
-        <div ref={listRef} className="k-chat-messages" aria-busy={historyLoading}>
-          {historyPage&&!streaming&&!recovery.unresolved&&<nav aria-label={en?'Conversation history':'会話の履歴'} aria-busy={historyLoading} className="k-chat-history-nav">
+        <div ref={listRef} className="k-chat-messages" aria-busy={historyLoading}
+          onScroll={event => {
+            const list = event.currentTarget;
+            const near = list.scrollHeight - list.scrollTop - list.clientHeight < 64;
+            if (followLatest.current !== near) {
+              followLatest.current = near;
+              setAwayFromLatest(!near);
+            }
+          }}>
+          {historyPage && (historyPage.previous || historyPage.next) && !streaming && !recovery.unresolved && <nav aria-label={en?'Conversation history':'会話の履歴'} aria-busy={historyLoading} className="k-chat-history-nav">
             <span>{historyPage.total?`${historyPage.start+1}–${historyPage.end} / ${historyPage.total}`:(en?'No saved messages':'保存済みの発言なし')}</span>
             <Button size="sm" variant="ghost" disabled={historyLoading||mutationLocked||editingIdx!==null||!historyPage.previous} onClick={()=>void loadHistory(sessionId,historyPage.previous)}>{en?'Earlier':'前へ'}</Button>
             <Button size="sm" variant="ghost" disabled={historyLoading||mutationLocked||editingIdx!==null||!historyPage.next} onClick={()=>void loadHistory(sessionId,historyPage.next)}>{en?'Later':'次へ'}</Button>
@@ -1281,9 +1324,11 @@ function ActiveChatSession() {
                 <Fragment key={m.id ?? i}>
                 {scene && <Narration><p>{scene}</p></Narration>}
                 <div className={`k-msg k-msg--${role} ${isEditing ? "is-editing" : ""} ${i === messages.length - 1 ? "is-latest" : ""}`}
+                  data-sending={role === 'user' && streaming && i === messages.length - 2 && !messages[i + 1].content || undefined}
                   onContextMenu={(e) => { if (isEditing || isStreaming || mutationLocked) return; e.preventDefault(); setMenu({ index: i, x: e.clientX, y: e.clientY }); }}
                   onTouchStart={() => { if (isEditing || isStreaming || mutationLocked) return; pressTimer.current = window.setTimeout(() => setMenu({ index: i }), 450); }}
-                  onTouchEnd={() => window.clearTimeout(pressTimer.current)} onTouchMove={() => window.clearTimeout(pressTimer.current)}>
+                  onTouchEnd={() => window.clearTimeout(pressTimer.current)} onTouchMove={() => window.clearTimeout(pressTimer.current)}
+                  onTouchCancel={() => window.clearTimeout(pressTimer.current)}>
                   {role === "character" ? (
                     <span className="k-msg__avatar">{showMeta && <Avatar name={headerName} seed={characterId ?? sessionId} size="md" src={portrait} mascot={!hasCharacter} />}</span>
                   ) : null}
@@ -1323,6 +1368,18 @@ function ActiveChatSession() {
           </div>
         </div>
 
+        {awayFromLatest && !visualNovel && !historyPage?.next && <div className="k-chat-jump">
+          <button type="button" onClick={() => {
+            const list = listRef.current;
+            if (list) list.scrollTo({ top: list.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+          }}><Icon name="arrowUp" size={16} />{en ? 'Latest message' : '最新のメッセージへ'}</button>
+        </div>}
+        {guideVisible && <FirstChatTutorial step={tutorial.step} cloud={!!cloud_mode} device={executionTarget() === 'device'} language={language} inspectorAvailable={administrative}
+          storageFailed={tutorial.storageFailed} panelRef={tutorialRef} onNext={tutorial.next} onBack={tutorial.back}
+          onSkip={() => dismissTutorial('skipped')} onComplete={() => dismissTutorial('completed')}
+          onOpenModels={() => setPortableOpen(true)}
+          onOpenMemory={() => { ctxPanel.setOpen(true); setMemoryFocusRequest(value => value + 1); }}
+          onOpenInspector={() => { if (administrative) { setResearcher(true); setDebugOpen(true); } }} />}
         {friendly && !openingConflict && error === failedSend.current && (
           <div className="k-chat-failed" role="alert">
             <p className="k-chat-failed__action">{en ? '(The reply did not quite reach you.)' : '（返事がうまく届かなかったみたい）'}</p>
@@ -1361,7 +1418,7 @@ function ActiveChatSession() {
         )}
 
         {historyReady && !modelsLoading && !modelAvailable && (
-          <div className="k-chat-recovery" role="status">
+          <div className="k-chat-recovery k-chat-recovery--model" role="status">
             <span>{modelsFailed ? (en ? 'Could not load conversation models.' : '会話エンジンを取得できませんでした。') : modelId ? (en ? `Model “${modelId}” is unavailable. No other model will be selected automatically.` : `会話エンジン「${modelId}」を利用できません。別のモデルへ自動では切り替えません。`) : (en ? 'Choose a conversation model before sending.' : '会話エンジンを選んでから送信してね。')}</span>
             <button type="button" onClick={() => setPortableOpen(true)}>{en ? 'Choose a model' : '会話エンジンを選ぶ'}</button>
             <button type="button" onClick={reloadModels}>{en ? 'Reload' : '再読込'}</button>
@@ -1376,13 +1433,7 @@ function ActiveChatSession() {
             {recovery.pending && !streaming && <button type="button" onClick={() => void recovery.cancel()}>{en ? 'Stop and check' : '停止して確認'}</button>}
           </div>
         )}
-        <div ref={composerRef} className="k-chat-composer-wrap" data-coach={tutorial.open ? tutorial.step : undefined}>
-          {tutorial.open && <FirstChatTutorial step={tutorial.step} cloud={!!cloud_mode} device={executionTarget() === 'device'} language={language} inspectorAvailable={administrative}
-            storageFailed={tutorial.storageFailed} panelRef={tutorialRef} onNext={tutorial.next} onBack={tutorial.back}
-            onSkip={() => dismissTutorial('skipped')} onComplete={() => dismissTutorial('completed')}
-            onOpenModels={() => setPortableOpen(true)}
-            onOpenMemory={() => { ctxPanel.setOpen(true); setMemoryFocusRequest(value => value + 1); }}
-            onOpenInspector={() => { if (administrative) { setResearcher(true); setDebugOpen(true); } }} />}
+        <div ref={composerRef} className="k-chat-composer-wrap" data-coach={guideVisible ? tutorial.step : undefined}>
           {tutorial.storageFailed && !tutorial.open && <p role="status" className="k-context-note">{en ? 'This browser could not record guide completion or skipping. The guide may appear again next time.' : '案内の完了・スキップをこのブラウザーに記録できませんでした。次回また案内が出る場合があります。'}</p>}
           {capabilitiesError && <div className="k-chat-error" role="alert">{capabilitiesError}<Button variant="ghost" size="sm" onClick={reloadCapabilities}>{en ? 'Reload capabilities' : '機能情報を再読込'}</Button></div>}
           {capabilities && !capabilities.features.regenerate && <p className="k-context-note">{en ? 'Reply regeneration is unavailable on this connection.' : 'この接続先では返事の再生成に対応していません。'}</p>}

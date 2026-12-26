@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Button from '../components/ui/Button';
+import Icon from '../components/ui/Icon';
 import Composer from '../components/ui/Composer';
 import { Input, Textarea } from '../components/ui/Input';
 import MessageContent from '../components/MessageContent';
@@ -17,6 +18,13 @@ function exportJson(value:unknown,name:string) {
   const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
+const tabs = [
+  { id: 'chats', label: '会話', icon: 'chat' },
+  { id: 'characters', label: 'キャラ', icon: 'user' },
+  { id: 'models', label: 'モデル', icon: 'library' },
+  { id: 'settings', label: '保存・設定', icon: 'settings' },
+] as const;
+
 function Mobile() {
   const [data,setData]=useState<MobileData>(initialData);
   const dataRef=useRef(data);
@@ -43,6 +51,18 @@ function Mobile() {
   const streamSave=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const session=data.conversations.find(s=>s.id===sessionId);
   const selected=MODELS.find(m=>m.id===data.selectedModel)??MODELS[0];
+  const content = useRef<HTMLDivElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const inChat = tab === 'chats' && !!session;
+  useEffect(() => {
+    content.current?.scrollTo(0, 0);
+    follow.current = true;
+  }, [tab, sessionId, editing?.id]);
+  useEffect(() => {
+    const list = transcript.current;
+    if (list && follow.current) list.scrollTop = list.scrollHeight;
+  }, [tab, sessionId, session?.messages]);
   const locked=maintenance||loadState==='loading'||loadState==='generating';
 
   function commit(next:MobileData,persist=true) {
@@ -155,30 +175,60 @@ function Mobile() {
     finally{operation.current=false;setMaintenance(false);}
   }
   if(!opened)return <main className="m-app"><h1>Kyalulu Mobile</h1><p role={error?'alert':'status'}>{error||'端末のデータを開いています…'}</p></main>;
-  return <div className="m-app">
-    <MobileAppStatus local />
-    <header className="m-header"><div><span className="m-brand">Kyalulu <small>Mobile</small></span><p>きみのスマホで、いつでも会話。</p></div></header>
-    <nav className="m-nav" aria-label="メインメニュー">{(['chats','characters','models','settings'] as const).map((t,i)=><button key={t} type="button" aria-current={tab===t?'page':undefined} onClick={()=>setTab(t)}>{['会話','キャラ','モデル','保存・設定'][i]}</button>)}</nav>
-    {error&&<div className="m-error" role="alert"><span>{error}</span><button type="button" onClick={()=>setError('')} aria-label="通知を閉じる">×</button></div>}
-    <main>
-      {tab==='settings'&&!locked&&!download&&<p><a href="?migrate=1">統合アプリへ移行する</a></p>}
-      {tab==='chats'&&<>
+  const modelBar = (
         <section className="m-model-bar" aria-label="使用モデル"><label>使用モデル<select value={selected.id} disabled={locked||!!download} onChange={e=>void selectModel(e.target.value)}>{MODELS.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
           <span role="status">{loadState==='ready'||loadState==='generating'?`${backend} · 読み込み済み`:loadState==='loading'?'モデルを初期化中…':saved.has(selected.id)?'端末に保存済み':'ダウンロードが必要です'}</span>
           {loadState==='loading'?<Button variant="secondary" onClick={cancelLoad}>読み込みを中止</Button>:loadState==='idle'&&saved.has(selected.id)?<><Button onClick={()=>void load()} disabled={!!download}>モデルを読み込む</Button>{selected.runtime==='gguf'&&<Button variant="secondary" onClick={()=>void load(true)} disabled={!!download}>CPUで読み込む</Button>}</>:!saved.has(selected.id)&&<Button onClick={()=>setTab('models')}>モデルを準備</Button>}
         </section>
-        {!session?<section className="m-section"><h1>どのキャラと話す？</h1><div className="m-grid">{data.characters.map(c=><article className="m-card" key={c.id}><h2>{c.name}</h2><p>{c.intro||'新しい会話をはじめよう。'}</p><Button disabled={locked} onClick={()=>start(c)}>会話をはじめる</Button></article>)}</div>
+  );
+  return <div className={`m-app${inChat ? ' m-app--room' : ''}`}>
+    <MobileAppStatus local />
+    {!inChat && <header className="m-header">
+      <img src={`${import.meta.env.BASE_URL}mascot/v2/face-default.webp`} width={38} height={38} alt="" />
+      <div><span className="m-brand">Kyalulu <small>Mobile</small></span><p>きみのスマホで、いつでも会話。</p></div>
+    </header>}
+    <nav className="m-nav" aria-label="メインメニュー">
+      <span className="m-nav-marker" aria-hidden="true" style={{transform: `translateX(${tabs.findIndex(t => t.id === tab) * 100}%)`}} />
+      {tabs.map(item => <button key={item.id} type="button" aria-current={tab === item.id ? 'page' : undefined} onClick={() => setTab(item.id)}>
+        <Icon name={item.icon} size={22} />{item.label}
+      </button>)}
+    </nav>
+    {error&&<div className="m-error" role="alert"><span>{error}</span><button type="button" onClick={()=>setError('')} aria-label="通知を閉じる">×</button></div>}
+    <div className="m-scroll" ref={content}>
+    <main>
+      {tab==='settings'&&!locked&&!download&&<p><a href="?migrate=1">統合アプリへ移行する</a></p>}
+      {tab==='chats'&&<>
+        {!session?<section className="m-section"><h1>どのキャラと話す？</h1>
+          <div className="m-grid">{data.characters.map(c => (
+            <article className="m-card m-character" key={c.id}>
+              {c.id === 'kyalulu' && <img src={`${import.meta.env.BASE_URL}mascot/v2/pose-wave.webp`} alt="" width={144} height={144} />}
+              <h2>{c.name}</h2>
+              <p>{c.intro || '新しい会話をはじめよう。'}</p>
+              <Button disabled={locked} onClick={() => start(c)}><Icon name="chat" size={18} />会話をはじめる</Button>
+            </article>
+          ))}</div>
+          {modelBar}
           <h2>これまでの会話</h2>{!data.conversations.length&&<p className="m-muted">会話はこの端末に保存されます。</p>}
           <div className="m-sessions">{[...data.conversations].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(s=><div key={s.id}><button type="button" disabled={locked} onClick={()=>{setSessionId(s.id);setOmitted(0);}}><strong>{s.title}</strong><span>{s.messages.at(-1)?.content.slice(0,70)||'メッセージはまだありません'}</span></button><Button variant="ghost" size="sm" disabled={locked} onClick={()=>deleteConversation(s.id)}>削除</Button></div>)}</div>
         </section>:<section className="m-chat" aria-label={`${session.character.name}との会話`}>
-          <div className="m-chat-title"><Button variant="ghost" disabled={locked} onClick={()=>setSessionId(null)}>← 会話一覧</Button><h1>{session.character.name}</h1></div>
-          <p className="m-muted">キャラ設定は会話開始時の内容です。キャラを編集した後は、新しい会話で反映されます。</p>
-          <div className="m-messages" aria-live="polite" aria-relevant="additions text">{session.messages.map(m=><article key={m.id} className={`m-message m-message--${m.role}`}><span className="m-message-name">{m.role==='user'?'あなた':session.character.name}</span>{m.role==='assistant'?<MessageContent allowImages={false} content={m.content|| (loadState==='generating'?'…':'応答を取得できませんでした。')} isStreaming={loadState==='generating'&&m===session.messages.at(-1)}/>:<p>{m.content}</p>}{m.state==='interrupted'&&loadState!=='generating'&&<small>生成が中断されました。この途中の応答は次の送信に含めません。</small>}{m.state==='stopped'&&<small>停止した応答</small>}</article>)}</div>
+          <div className="m-chat-title">
+            <Button variant="ghost" disabled={locked} onClick={() => {setSessionId(null);setOmitted(0);}} aria-label="会話一覧"><Icon name="back" size={22} /></Button>
+            <h1>{session.character.name}</h1>
+            <details className="m-chat-info">
+              <summary aria-label="会話の情報"><Icon name="info" size={21} /></summary>
+              <p>キャラ設定は会話開始時の内容です。キャラを編集した後は、新しい会話で反映されます。</p>
+            </details>
+          </div>
+          {modelBar}
+          <div ref={transcript} className="m-messages" onScroll={event => {
+            const el = event.currentTarget;
+            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+          }} aria-live="polite" aria-relevant="additions text">{session.messages.map(m=><article key={m.id} className={`m-message m-message--${m.role}`}><span className="m-message-name">{m.role==='user'?'あなた':session.character.name}</span>{m.role==='assistant'?<MessageContent allowImages={false} content={m.content|| (loadState==='generating'?'…':'応答を取得できませんでした。')} isStreaming={loadState==='generating'&&m===session.messages.at(-1)}/>:<p>{m.content}</p>}{m.state==='interrupted'&&loadState!=='generating'&&<small>生成が中断されました。この途中の応答は次の送信に含めません。</small>}{m.state==='stopped'&&<small>停止した応答</small>}</article>)}</div>
           {omitted>0&&<p role="status" className="m-notice">コンテキストに収めるため、以前のメッセージ{omitted}件を今回の入力から省略しました。保存履歴は残っています。</p>}
-          <div className="m-composer"><Composer value={session.draft} onChange={draft=>updateConversation(session.id,s=>({...s,draft}))} onSend={()=>void send()} onStop={stop} streaming={loadState==='generating'} sendBlocked={loadState!=='ready'||loadedModel!==selected.id} placeholder={loadState==='ready'?'きみの言葉を入力してね…':'先にモデルを読み込んでください'}/></div>
+          <div className="m-composer"><Composer value={session.draft} onChange={draft=>updateConversation(session.id,s=>({...s,draft}))} onSend={()=>void send()} onStop={stop} streaming={loadState==='generating'} sendBlocked={loadState!=='ready'||loadedModel!==selected.id} placeholder={loadState==='ready'?'きみの言葉を入力してね…':'メッセージの下書き'}/></div>
         </section>}
       </>}
-      {tab==='characters'&&<section className="m-section"><div className="m-section-title"><h1>きみのキャラクター</h1><Button disabled={locked} onClick={()=>setEditing({id:crypto.randomUUID(),name:'',prompt:'',intro:''})}>キャラを作る</Button></div>
+      {tab==='characters'&&<section className="m-section"><div className="m-section-title"><h1>{editing ? 'キャラクターの編集' : 'きみのキャラクター'}</h1>{!editing && <Button disabled={locked} onClick={()=>setEditing({id:crypto.randomUUID(),name:'',prompt:'',intro:''})}>キャラを作る</Button>}</div>
         {editing?<form className="m-card m-form" onSubmit={saveCharacter}><label>名前<Input value={editing.name} maxLength={100} required onChange={e=>setEditing({...editing,name:e.target.value})}/></label><label>キャラクター設定<Textarea value={editing.prompt} maxLength={32000} rows={8} onChange={e=>setEditing({...editing,prompt:e.target.value})}/></label><label>最初のメッセージ<Textarea value={editing.intro} maxLength={16000} rows={3} onChange={e=>setEditing({...editing,intro:e.target.value})}/></label><div className="m-actions"><Button type="submit" disabled={locked}>保存</Button><Button type="button" variant="secondary" onClick={()=>setEditing(null)}>戻る</Button></div></form>:<div className="m-grid">{data.characters.map(c=><article className="m-card" key={c.id}><h2>{c.name}</h2><p className="m-clamp">{c.prompt}</p><div className="m-actions"><Button disabled={locked} onClick={()=>start(c)}>話す</Button><Button variant="secondary" disabled={locked} onClick={()=>setEditing({...c})}>編集</Button><Button variant="ghost" disabled={locked||data.characters.length===1} onClick={()=>{if(window.confirm('キャラを削除しますか？ このキャラの会話は残ります。')){commit({...dataRef.current,characters:dataRef.current.characters.filter(x=>x.id!==c.id)});}}}>削除</Button></div></article>)}</div>}
       </section>}
       {tab==='models'&&<section className="m-section"><h1>スマホにAIを迎えよう</h1><p>最初の取得には通信が必要です。対応する端末では、準備後に同じブラウザでオフライン会話できます。ダウンロード容量と必要メモリは異なります。</p>
@@ -192,7 +242,8 @@ function Mobile() {
         <div className="m-card"><h2>プライバシー</h2><p>会話を推論サーバーへ送信しません。モデル取得時はHugging Face、アプリ取得時はCloudflareへ接続します。解析タグと自動クラウド切替はありません。</p></div>
       </section>}
     </main>
-    <footer className="m-footer">Kyalulu Mobile · 端末内で動くキャラクターAI<br/><a href="source/kyalulu-mobile-source.zip">対応ソース</a> · <a href="licenses/AGPL-3.0.txt">AGPL-3.0</a></footer>
+    {!inChat && <footer className="m-footer">Kyalulu Mobile · 端末内で動くキャラクターAI<br/><a href="source/kyalulu-mobile-source.zip">対応ソース</a> · <a href="licenses/AGPL-3.0.txt">AGPL-3.0</a></footer>}
+    </div>
   </div>;
 }
 export default function MobileApp(){return <AppErrorBoundary><Mobile/></AppErrorBoundary>;}
